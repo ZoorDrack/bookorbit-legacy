@@ -13,19 +13,19 @@
 
 ## Контракт сервера
 
-Сверка с [сервером](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/main.ts) и [Android-клиентом](https://github.com/deranjer/bookorbit-android/blob/a55eaa13d8ba27cd143dda882836ed35a4dc923f/app/src/main/java/com/bookorbit/core/network/ApiService.kt). Базовый путь `/api/v1`. На NAS открылась страница входа. Версию установленного сервера определить не удалось. Проверка с авторизацией на конкретном NAS ещё не выполнена.
+Сверка с [сервером](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/main.ts) и [Android-клиентом](https://github.com/deranjer/bookorbit-android/blob/a55eaa13d8ba27cd143dda882836ed35a4dc923f/app/src/main/java/com/bookorbit/core/network/ApiService.kt). Базовый путь `/api/v1`. На NAS открылась страница входа. Версию установленного сервера определить не удалось. В 0.0.5 пользователь подтвердил авторизацию по HTTPS. Поддержку нового маршрута на NAS ещё нужно проверить.
 
 | Запрос | Что использует Legacy |
 | --- | --- |
 | POST [auth/login](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/auth/auth.controller.ts) | username и password, в ответе accessToken и user.id |
-| POST [auth/refresh](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/auth/auth.service.ts) | При 401 одна попытка с cookie refresh_token, затем повтор запроса с новым Bearer |
+| POST [auth/refresh](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/auth/auth.service.ts) | Для запросов с разрешённым повтором при 401 одна попытка с cookie refresh_token, затем повтор с новым Bearer. Для PUT повтор запрещён |
 | GET [libraries](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/library/library.controller.ts) | Массив библиотек с id и name |
 | POST libraries/{id}/books | [sort и pagination](https://github.com/deranjer/bookorbit-android/blob/a55eaa13d8ba27cd143dda882836ed35a4dc923f/app/src/main/java/com/bookorbit/core/model/Query.kt), нумерация с 0, размер 50. Ответ items и total |
 | GET [books/{bookId}](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/book/book.controller.ts) | Название, авторы, files. Предпочтение FB2 с role primary |
 | GET books/files/{fileId}/download | Полная загрузка при LibraryDownload. В официальном клиенте есть также serve. Legacy использует download для офлайна |
 | GET books/files/{fileId}/progress | [Позиция файла](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/book/book.service.ts), percentage в шкале 0–100, cfi и textUpdatedAt. Для пустого ответа, null или нуля без CFI и даты нет предложения сбросить локальное место |
 
-Сервер поддерживает POST и DELETE на маршруте progress. В Legacy оба запрещены. Проверка синхронизации должна учитывать [модель записи](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/book/dto/save-progress.dto.ts) и [решения официального клиента](https://github.com/deranjer/bookorbit-android/blob/a55eaa13d8ba27cd143dda882836ed35a4dc923f/app/src/main/java/com/bookorbit/feature/reader/ReaderProgressRepository.kt). Используются контракты, код референсных проектов в приложение не включён.
+Сервер поддерживает POST и DELETE на маршруте progress. В Legacy оба запрещены. Проверка синхронизации должна учитывать [модель записи](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/book/dto/save-progress.dto.ts) и [решения стороннего клиента](https://github.com/deranjer/bookorbit-android/blob/a55eaa13d8ba27cd143dda882836ed35a4dc923f/app/src/main/java/com/bookorbit/feature/reader/ReaderProgressRepository.kt). Используются контракты, код референсных проектов в приложение не включён.
 
 ## Как проверять CFI
 
@@ -60,3 +60,21 @@ SHA-256 APK `c24f7b9ca674a2005a4a491ec2a773a990f42fdb657474a354331324f2213f22`
 Тест на эмуляторе API 19 использует временный сервер с TLS 1.2 и ECDHE-RSA-AES128-GCM-SHA256. Проверяются запрос через HttpsURLConnection по IP и отдельное TLS-соединение с доменным именем. Для второго запроса сервер требует заданное имя SNI. Тестовый центр сертификации создаётся только на время CI, его открытый сертификат включается исключительно в тестовый пакет Android. Отдельная проверка ожидает отказ от штатной конфигурации доверия для этой тестовой цепочки. Внешний сервер пользователя и его данные в CI не используются.
 
 [Сборка № 9](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49005872144) на коммите e228417 прошла компиляцию с API 19, 17 JVM-тестов, lint, проверку подписей v1 и v2 и установку на эмулятор Android 4.4.2 x86. Получен TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, проверено имя SNI и отклонена недоверенная тестовая цепочка. APK занимает 3 843 209 байт, SHA-256 b4aed41e2f9faf2795d411afd4fdfc2b17ad04c52611914a2c2fb53d6b56ccfc. Реальный вход на NAS с физического планшета этим тестом не подтверждён.
+
+## 0.0.6 · Протокол ручной отправки
+
+Сверены [маршруты](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/book/reading-progress.controller.ts), [схема записи](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/book/dto/reading-progress.dto.ts) и [проверка давности](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/book/reading-progress.service.ts). Прежний маршрут /books/files/{fileId}/progress остаётся только для GET.
+
+1. Для точного UTF-16-смещения требуется обратимое преобразование в CFI. GET /api/v1/reading-progress?fileId=42 должен вернуть одну запись items с тем же fileId. Сохраняем для сравнения обе метки времени, процент и CFI. Для кеша сверяем байты через SHA-256. В режиме /serve без кеша используется только что полученный текст.
+2. Блокируем передачу, если CFI не сопоставлен, точка не впереди, процент уменьшится, есть номер страницы, маркеры озвучки, Kobo или KOReader. Нулевая позиция без CFI и без меток времени считается пустой.
+3. После подтверждения сверяем запись повторным GET. В PUT /api/v1/reading-progress отправляется один элемент writes с fileId, kind=text, text.cfi, percentage и editedAt. Вместо часов планшета используем более позднюю из updatedAt и text.updatedAt. Для отсутствующей позиции используем начало эпохи UTC, чтобы любая вновь созданная запись оказалась новее.
+4. При superseded сообщаем о конфликте. Для saved требуем совпадение CFI, корректный fileId и подтверждение возвращённой позиции отдельным GET. При сбое после начала PUT результат может быть неизвестен. Автоповтора нет.
+5. На сервере проверка и upsert выполняются раздельно, точность сравнения — миллисекунды. Это не атомарная гарантия. [Сохранение на сервере](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/book/book.service.ts) также может обновить статус и связанные позиции. Сам клиент не вызывает методы смены статуса.
+
+Имитатор проверяет форму обмена и воспроизводит отклонение устаревшей записи. Он не подтверждает наличие маршрута, правила прав и побочные эффекты на конкретной установке BookOrbit.
+
+## Проверка 0.0.6
+
+[GitHub Actions № 10](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49007550386) для 6b5f123 собрал подписанный debug APK. Прошли проверка API 19, модульные тесты, lint, проверка minSdk 19 и подписей v1/v2. На эмуляторе Android 4.4.2 x86 пройдены TLS, SNI, отказ недоверенному УЦ и обмен с локальным имитатором. Для файла 42 клиент сохранил epubcfi(/6/8!/4/2/4/1:5), прочитал его через прежний GET, проверил смещение и заблокировал отправку из главы 3.
+
+Дополнительная проверка с функциями fromRange и toRange из epubcfi.js BookOrbit на двух синтетических деревьях дала тот же адрес четвёртой главы и путь epubcfi(/6/4!/4/2[a]/2/4[p1]/1:2) во вложенном разделе после символа вне BMP. Обратный переход по числовым шагам без ID вернул нужный текстовый узел и смещение. Запуск всей веб-читалки и проверка установленного на NAS сервера в эту проверку не входят.
