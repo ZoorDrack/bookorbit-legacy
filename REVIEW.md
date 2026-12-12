@@ -13,7 +13,7 @@
 
 ## Контракт сервера
 
-Сверка с [сервером](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/main.ts) и [Android-клиентом](https://github.com/deranjer/bookorbit-android/blob/a55eaa13d8ba27cd143dda882836ed35a4dc923f/app/src/main/java/com/bookorbit/core/network/ApiService.kt). Базовый путь `/api/v1`. На NAS открылась страница входа. Версию установленного сервера определить не удалось. В 0.0.5 пользователь подтвердил авторизацию по HTTPS. Поддержку нового маршрута на NAS ещё нужно проверить.
+Сверка с [сервером](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/main.ts) и [Android-клиентом](https://github.com/deranjer/bookorbit-android/blob/a55eaa13d8ba27cd143dda882836ed35a4dc923f/app/src/main/java/com/bookorbit/core/network/ApiService.kt). Базовый путь `/api/v1`. На NAS открылась страница входа. Пользователь указал версию v3.12.0. В 0.0.5 пользователь подтвердил авторизацию по HTTPS. Обмен через новый маршрут на NAS ещё нужно проверить.
 
 | Запрос | Что использует Legacy |
 | --- | --- |
@@ -78,3 +78,11 @@ SHA-256 APK `c24f7b9ca674a2005a4a491ec2a773a990f42fdb657474a354331324f2213f22`
 [GitHub Actions № 10](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49007550386) для 6b5f123 собрал подписанный debug APK. Прошли проверка API 19, модульные тесты, lint, проверка minSdk 19 и подписей v1/v2. На эмуляторе Android 4.4.2 x86 пройдены TLS, SNI, отказ недоверенному УЦ и обмен с локальным имитатором. Для файла 42 клиент сохранил epubcfi(/6/8!/4/2/4/1:5), прочитал его через прежний GET, проверил смещение и заблокировал отправку из главы 3.
 
 Дополнительная проверка с функциями fromRange и toRange из epubcfi.js BookOrbit на двух синтетических деревьях дала тот же адрес четвёртой главы и путь epubcfi(/6/4!/4/2[a]/2/4[p1]/1:2) во вложенном разделе после символа вне BMP. Обратный переход по числовым шагам без ID вернул нужный текстовый узел и смещение. Запуск всей веб-читалки и проверка установленного на NAS сервера в эту проверку не входят.
+
+## BookOrbit v3.12.0
+
+В теге установленной версии [контроллер](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/book/reading-progress.controller.ts) зарегистрирован в [модуле книг](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/book/book.module.ts). Для 0.0.6 доступны GET /api/v1/reading-progress?fileId=… и PUT /api/v1/reading-progress. [Схема записи](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/book/dto/reading-progress.dto.ts) принимает fileId, kind, percentage, editedAt и text.cfi. Схема ответа содержит items для GET и results для PUT. Проверены исходники тега. Доступ через конкретный прокси и права профиля не проверялись.
+
+В [saveOne версии 3.12.0](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/book/reading-progress.service.ts) ответ superseded зависит от сравнения общей updatedAt с editedAt. Отдельная text.updatedAt в этом сравнении не участвует. Legacy повторно проверяет обе метки перед отправкой, однако после последнего GET изменение только текстовой метки может пройти незамеченным. Проверка и сохранение раздельны. Избегать одновременной записи, особенно при подключении других клиентов синхронизации.
+
+[Преобразование FB2](https://github.com/bookorbit/bookorbit/blob/v3.12.0/client/public/assets/foliate/fb2.js) и [обработка CFI](https://github.com/bookorbit/bookorbit/blob/v3.12.0/client/public/assets/foliate/epubcfi.js) совпали с ранее проверенными файлами. Дополнительные body идут после основного текста. При добавлении сносок и иллюстраций проверять пути до и после элемента по DOM этого преобразования.
