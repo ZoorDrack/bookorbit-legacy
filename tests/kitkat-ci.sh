@@ -16,7 +16,14 @@ python3 tests/kitkat_tls.py "$fixture/server.pem" "$fixture/server.key" &
 server_pid=$!
 trap 'kill "$server_pid" || true; adb emu kill || true' EXIT
 sdkmanager --include_obsolete 'emulator' 'platform-tools' 'system-images;android-19;default;x86'
-echo no | avdmanager create avd --force --name Legacy19 --package 'system-images;android-19;default;x86'
+export ANDROID_AVD_HOME="$fixture/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+avdmanager create avd --force --name Legacy19 --device "Nexus 5" --path "$ANDROID_AVD_HOME/Legacy19.avd" --package 'system-images;android-19;default;x86'
+if [[ ! -e "$ANDROID_AVD_HOME/Legacy19.ini" ]]; then
+  printf 'avd.ini.encoding=UTF-8\npath=%s/Legacy19.avd\ntarget=android-19\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/Legacy19.ini"
+fi
+test -s "$ANDROID_AVD_HOME/Legacy19.avd/config.ini"
+emulator -list-avds
 sudo setfacl -m "u:$(id -un):rw" /dev/kvm
 adb start-server
 emulator -avd Legacy19 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect \
