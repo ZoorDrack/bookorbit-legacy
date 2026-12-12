@@ -30,14 +30,21 @@ public final class MainActivity extends Activity {
     private TextView text, indicator, syncLabel;
     private int chunkStart, chunkEnd, offset, chunkIndex;
     private boolean restoring;
+    private int renderId;
+    private ProgressDialog loading;
     private int fontSize=22;
     private boolean night=false;
 
     @Override public void onCreate(Bundle state){super.onCreate(state);prefs=getSharedPreferences("legacy",MODE_PRIVATE);scope=prefs.getString("scope","");fontSize=prefs.getInt("font",22);night=prefs.getBoolean("night",false);home();}
     @Override protected void onPause(){saveLocal();super.onPause();}
-    @Override protected void onDestroy(){destroyed=true;super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;if(loading!=null)loading.dismiss();super.onDestroy();}
     private int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
-    private void reset(String name){screen=name;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(Color.rgb(246,242,232));setContentView(root);}
+    private void reset(String name){screen=name;root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(12),dp(8),dp(12),dp(8));root.setBackgroundColor(Color.rgb(246,242,232));if ("login".equals(name) || "home".equals(name)) {
+            ScrollView form = new ScrollView(this);
+            form.setFillViewport(true);
+            form.addView(root);
+            setContentView(form);
+        } else setContentView(root);}
     private TextView label(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(Color.rgb(35,32,28));v.setPadding(dp(4),dp(5),dp(4),dp(5));return v;}
     private Button btn(String s,Runnable action){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(v->{if(!busy)action.run();});return b;}
     private void addButton(String s,Runnable r){root.addView(btn(s,r),new LinearLayout.LayoutParams(-1,-2));}
@@ -46,15 +53,15 @@ public final class MainActivity extends Activity {
     private void heading(String s){root.addView(label(s,23));}
     private void info(String s){root.addView(label(s,15));}
     private void message(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
-    private void error(Exception e){String msg=e.getMessage();if(msg==null)msg=e.getClass().getSimpleName();new AlertDialog.Builder(this).setTitle("Ошибка").setMessage(msg).setPositiveButton("OK",null).show();}
+    private void error(Exception e){String msg=e instanceof JSONException?"Неожиданный формат ответа BookOrbit":e.getMessage();if(msg==null)msg=e.getClass().getSimpleName();new AlertDialog.Builder(this).setTitle("Ошибка").setMessage(msg).setPositiveButton("OK",null).show();}
     private interface Job<T>{T run()throws Exception;}
     private interface Result<T>{void accept(T result)throws Exception;}
     private <T> void async(String title,Job<T> job,Result<T> result){
         if(busy)return;busy=true;
-        ProgressDialog dialog=ProgressDialog.show(this,"BookOrbit Legacy",title,true,false);
-        new Thread(()->{try{T v=job.run();runOnUiThread(()->{if(destroyed)return;busy=false;dialog.dismiss();try{result.accept(v);}catch(Exception e){error(e);}});}catch(Exception e){runOnUiThread(()->{if(destroyed)return;busy=false;dialog.dismiss();error(e);});}}).start();
+        ProgressDialog dialog=loading=ProgressDialog.show(this,"BookOrbit Legacy",title,true,false);
+        new Thread(()->{try{T v=job.run();runOnUiThread(()->{if(destroyed)return;busy=false;dialog.dismiss();loading=null;try{result.accept(v);}catch(Exception e){error(e);}});}catch(Exception e){runOnUiThread(()->{if(destroyed)return;busy=false;dialog.dismiss();loading=null;error(e);});}}).start();
     }
-    private void home(){saveLocal();current=null;book=null;scroll=null;reset("home");heading("BookOrbit Legacy 0.0.2");info(api==null?"Сервер не подключён. Скачанные книги доступны без сети.":"Подключено: "+api.base);addButton(api==null?"Подключиться к BookOrbit":"Библиотеки",()->{if(api==null)loginScreen();else libraries();});addButton("Скачанные книги",this::offline);if(api!=null)addButton("Другое подключение",this::loginScreen);info("FB2 · Место чтения сохраняется на планшете. Позиция с сервера доступна только для чтения.");}
+    private void home(){saveLocal();current=null;book=null;scroll=null;text=null;indicator=null;syncLabel=null;reset("home");heading("BookOrbit Legacy 0.0.2");info(api==null?"Сервер не подключён. Скачанные книги доступны без сети.":"Подключено: "+api.base);addButton(api==null?"Подключиться к BookOrbit":"Библиотеки",()->{if(api==null)loginScreen();else libraries();});addButton("Скачанные книги",this::offline);if(api!=null)addButton("Другое подключение",this::loginScreen);info("FB2 · Место чтения сохраняется на планшете. Позиция с сервера доступна только для чтения.");}
     private EditText field(String hint,String value,boolean password){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setText(value);e.setInputType(password?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);root.addView(e,new LinearLayout.LayoutParams(-1,-2));return e;}
     private void loginScreen(){reset("login");heading("Подключение");EditText server=field("Адрес сервера",prefs.getString("server",DEFAULT_SERVER),false);EditText username=field("Имя пользователя",prefs.getString("username",""),false);EditText password=field("Пароль","",true);info("Пароль и токены не сохраняются после завершения процесса. HTTP не шифруется: используй только доверенную домашнюю сеть; для внешнего доступа — HTTPS или VPN.");addButton("Войти",()->{String url=server.getText().toString(),u=username.getText().toString().trim(),p=password.getText().toString();if(u.isEmpty()||p.isEmpty()){message("Введи логин и пароль");return;}Runnable go=()->async("Подключение…",()->{Api a=new Api(url);a.login(u,p);return a;},a->{api=a;scope=scopeKey(a.base,a.userId);prefs.edit().putString("scope",scope).putString("server",a.base).putString("username",u).apply();password.setText("");libraries();});if(url.trim().toLowerCase(Locale.US).startsWith("http://"))new AlertDialog.Builder(this).setTitle("Незашифрованный HTTP").setMessage("Логин, пароль и данные передаются без TLS. Продолжить только в доверенной локальной сети?").setNegativeButton("Отмена",null).setPositiveButton("Продолжить",(d,w)->go.run()).show();else go.run();});addButton("Назад",this::home);}
     private String scopeKey(String base,int user)throws Exception{byte[] hash=MessageDigest.getInstance("SHA-256").digest((base+"\n"+user).getBytes("UTF-8"));StringBuilder s=new StringBuilder();for(byte b:hash)s.append(String.format(Locale.US,"%02x",b&255));return s.toString();}
@@ -74,25 +81,79 @@ public final class MainActivity extends Activity {
                 parsed = Fb2.parse(temp);
                 if (!temp.renameTo(f)) throw new IOException("Не удалось сохранить FB2");
             } finally {
-                if (temp.exists() && !temp.delete()) temp.deleteOnExit();
+                if (temp.exists()) temp.delete();
             }
         }else parsed=Fb2.parse(f);prefs.edit().putString(key(r.fileId,"name"),r.name).apply();JSONObject remote=null;String warning=null;try{remote=api.progress(r.fileId);}catch(Exception e){warning=e.getMessage();}return new Opened(r,parsed,remote,warning);},this::chooseInitial);}
     private static final class Opened {Record record;Fb2 book;JSONObject remote;String warning;Opened(Record r,Fb2 b,JSONObject p,String w){record=r;book=b;remote=p;warning=w;}}
-    private void offline(){saveLocal();current=null;book=null;scroll=null;reset("offline");heading("Скачанные книги");addButton("← Главное меню",this::home);ArrayList<Record> records=new ArrayList<>();ArrayList<String> names=new ArrayList<>();if(!scope.isEmpty())try{File[] files=directory().listFiles();if(files!=null){Arrays.sort(files);for(File f:files){String n=f.getName();if(n.endsWith(".fb2")){try{int id=Integer.parseInt(n.substring(0,n.length()-4));String title=prefs.getString(key(id,"name"),"FB2 #"+id);records.add(new Record(id,title));names.add(title);}catch(NumberFormatException ignored){}}}}}catch(IOException e){error(e);}if(names.isEmpty())info("Пока нет скачанных книг. Открой FB2 в каталоге сервера.");list(names,i->{Record r=records.get(i);async("Открытие книги…",()->{Fb2 b=Fb2.parse(file(r.fileId));return new Opened(r,b,null,null);},this::chooseInitial);});}
-    private void chooseInitial(Opened o){boolean local=prefs.contains(key(o.record.fileId,"offset"));int saved=prefs.getInt(key(o.record.fileId,"offset"),0);int remote=o.remote==null?0:fromPercent(o.book,o.remote.optDouble("percentage",0));if(o.warning!=null)message("Серверный прогресс недоступен: "+o.warning);if(local&&o.remote!=null&&Math.abs(saved-remote)>Math.max(1,o.book.text.length()/1000)){new AlertDialog.Builder(this).setTitle("Откуда продолжить?").setMessage(String.format(Locale.US,"На планшете %.2f%% · на сервере %.2f%%. Серверная позиция приблизительная.",percent(o.book,saved),o.remote.optDouble("percentage",0))).setPositiveButton("Планшет",(d,w)->openReader(o,saved)).setNegativeButton("Сервер",(d,w)->openReader(o,remote)).setNeutralButton("Отмена",null).show();}else openReader(o,local?saved:remote);}
+    private void offline(){saveLocal();current=null;book=null;scroll=null;text=null;indicator=null;syncLabel=null;reset("offline");heading("Скачанные книги");addButton("← Главное меню",this::home);ArrayList<Record> records=new ArrayList<>();ArrayList<String> names=new ArrayList<>();if(!scope.isEmpty())try{File[] files=directory().listFiles();if(files!=null){Arrays.sort(files);for(File f:files){String n=f.getName();if(n.endsWith(".fb2")){try{int id=Integer.parseInt(n.substring(0,n.length()-4));String title=prefs.getString(key(id,"name"),"FB2 #"+id);records.add(new Record(id,title));names.add(title);}catch(NumberFormatException ignored){}}}}}catch(IOException e){error(e);}if(names.isEmpty())info("Пока нет скачанных книг. Открой FB2 в каталоге сервера.");list(names,i->{Record r=records.get(i);async("Открытие книги…",()->{Fb2 b=Fb2.parse(file(r.fileId));return new Opened(r,b,null,null);},this::chooseInitial);});}
+    private static final class Position {
+        final double percent;
+        final boolean matched;
+        final int offset;
+        Position(Fb2 book, JSONObject remote) {
+            percent = remote.optDouble("percentage", 0);
+            int point = book.positions.resolve(remote.optString("cfi", ""), book.text);
+            matched = point >= 0;
+            offset = matched ? point : fromPercent(book, percent);
+        }
+        String description() {
+            return String.format(Locale.US, "%.2f%% · %s", percent,
+                    matched ? "по CFI" : "приблизительно по проценту");
+        }
+    }
+
+    private void chooseInitial(Opened o) {
+        String k = key(o.record.fileId, "offset");
+        int saved = prefs.getInt(k, 0);
+        if (o.warning != null) message("Позиция сервера недоступна. Открыта локальная копия.");
+        if (o.remote == null) {
+            openReader(o, saved);
+            return;
+        }
+        Position remote = new Position(o.book, o.remote);
+        if (prefs.contains(k) && saved != remote.offset) {
+            new AlertDialog.Builder(this).setTitle("Откуда продолжить?")
+                .setMessage(String.format(Locale.US, "Планшет %.2f%%\nСервер %s",
+                        percent(o.book, saved), remote.description()))
+                .setPositiveButton("Планшет", (d,w) -> openReader(o, saved))
+                .setNegativeButton("Сервер", (d,w) -> openReader(o, remote.offset))
+                .setNeutralButton("Отмена", null).show();
+        } else {
+            openReader(o, remote.offset);
+            if (remote.offset > 0) syncLabel.setText("С сервера " + remote.description());
+        }
+    }
     private static double percent(Fb2 b,int at){return Math.max(0,Math.min(100,100.0*at/b.text.length()));}
     private static int fromPercent(Fb2 b,double p){if(Double.isNaN(p)||Double.isInfinite(p))p=0;return (int)Math.round(Math.max(0,Math.min(100,p))*b.text.length()/100.0);}
     private void openReader(Opened o,int at){current=o.record;book=o.book;offset=clamp(at);reader();}
     private int clamp(int at){return Math.max(0,Math.min(book.text.length(),at));}
-    private void reader(){reset("reader");root.setBackgroundColor(night?0xff171717:0xfff6f2e8);LinearLayout top=row();rowButton(top,"←",this::offline);rowButton(top,"Главы",this::toc);rowButton(top,"A−",()->resize(-2));rowButton(top,"A+",()->resize(2));rowButton(top,night?"День":"Ночь",()->{saveLocal();night=!night;prefs.edit().putBoolean("night",night).apply();reader();});indicator=label("",14);indicator.setTextColor(night?0xffdddddd:0xff302a24);root.addView(indicator);scroll=new ScrollView(this);scroll.setFillViewport(false);text=new TextView(this);text.setTextColor(night?0xffd8d8d8:0xff251f19);text.setTextSize(fontSize);text.setTypeface(android.graphics.Typeface.SERIF);text.setLineSpacing(dp(5),1.08f);text.setPadding(dp(6),dp(4),dp(6),dp(8));scroll.addView(text,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));scroll.getViewTreeObserver().addOnScrollChangedListener(()->{if(!restoring&&"reader".equals(screen)&&scroll!=null){offset=visibleOffset();updateIndicator();}});LinearLayout nav=row();rowButton(nav,"‹ Назад",()->{saveLocal();if(chunkIndex>0)renderAt((chunkIndex-1)*CHUNK);});rowButton(nav,"Далее ›",()->{if(chunkEnd<book.text.length())renderAt(Math.min(book.text.length(),(chunkIndex+1)*CHUNK));else{offset=book.text.length();updateIndicator();persistOffset();message("Конец книги");}});LinearLayout sync=row();rowButton(sync,"↓ С сервера",this::pull);syncLabel=label(api==null?"Офлайн · войди для синхронизации":"Переход по проценту · без записи на сервер",12);syncLabel.setTextColor(night?0xffdddddd:0xff302a24);root.addView(syncLabel);renderAt(offset);}
+    private void reader(){reset("reader");root.setBackgroundColor(night?0xff171717:0xfff6f2e8);LinearLayout top=row();rowButton(top,"←",this::offline);rowButton(top,"Главы",this::toc);rowButton(top,"A−",()->resize(-2));rowButton(top,"A+",()->resize(2));rowButton(top,night?"День":"Ночь",()->{saveLocal();night=!night;prefs.edit().putBoolean("night",night).apply();reader();});indicator=label("",14);indicator.setTextColor(night?0xffdddddd:0xff302a24);root.addView(indicator);scroll=new ScrollView(this);scroll.setFillViewport(false);text=new TextView(this);text.setTextColor(night?0xffd8d8d8:0xff251f19);text.setTextSize(fontSize);text.setTypeface(android.graphics.Typeface.SERIF);text.setLineSpacing(dp(5),1.08f);text.setPadding(dp(6),dp(4),dp(6),dp(8));scroll.addView(text,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));final ScrollView source=scroll;scroll.getViewTreeObserver().addOnScrollChangedListener(()->{if(scroll==source&&!restoring&&"reader".equals(screen)&&scroll!=null){offset=visibleOffset();updateIndicator();}});LinearLayout nav=row();rowButton(nav,"‹ Назад",()->{saveLocal();if(chunkIndex>0)renderAt((chunkIndex-1)*CHUNK);});rowButton(nav,"Далее ›",()->{if(chunkEnd<book.text.length())renderAt(Math.min(book.text.length(),(chunkIndex+1)*CHUNK));else{offset=book.text.length();updateIndicator();persistOffset();message("Конец книги");}});LinearLayout sync=row();rowButton(sync,"↓ С сервера",this::pull);syncLabel=label(api==null?"Офлайн · войди для синхронизации":"CFI или процент · без записи на сервер",12);syncLabel.setTextColor(night?0xffdddddd:0xff302a24);root.addView(syncLabel);renderAt(offset);}
     private void resize(int delta){saveLocal();fontSize=Math.max(14,Math.min(40,fontSize+delta));prefs.edit().putInt("font",fontSize).apply();reader();}
-    private static boolean isLowSurrogate(char c) { return c >= '\udc00' && c <= '\udfff'; }
-    private void renderAt(int at){offset=clamp(at);int anchor=Math.min(offset,book.text.length()-1);chunkIndex=anchor/CHUNK;chunkStart=chunkIndex*CHUNK;chunkEnd=Math.min(book.text.length(),(chunkIndex+1)*CHUNK);if(chunkStart>0&&isLowSurrogate(book.text.charAt(chunkStart)))chunkStart--;if(chunkEnd<book.text.length()&&isLowSurrogate(book.text.charAt(chunkEnd)))chunkEnd--;restoring=true;final int wanted=offset;final ScrollView active=scroll;final TextView tv=text;tv.setText(book.text.substring(chunkStart,chunkEnd));updateIndicator();persistOffset();tv.post(()->{if(scroll!=active||!"reader".equals(screen))return;if(tv.getLayout()!=null){int within=Math.max(0,Math.min(tv.length(),wanted-chunkStart));int line=tv.getLayout().getLineForOffset(within);active.scrollTo(0,tv.getLayout().getLineTop(line)+tv.getTotalPaddingTop());}active.post(()->{if(scroll==active){restoring=false;offset=wanted;updateIndicator();}});});}
+    private void renderAt(int at){offset=clamp(at);int anchor=Math.min(offset,book.text.length()-1);chunkIndex=anchor/CHUNK;chunkStart=chunkIndex*CHUNK;chunkEnd=Math.min(book.text.length(),(chunkIndex+1)*CHUNK);if(chunkStart>0&&Fb2Positions.isLowSurrogate(book.text.charAt(chunkStart)))chunkStart--;if(chunkEnd<book.text.length()&&Fb2Positions.isLowSurrogate(book.text.charAt(chunkEnd)))chunkEnd--;restoring=true;final int render=++renderId;final int wanted=offset;final ScrollView active=scroll;final TextView tv=text;tv.setText(book.text.substring(chunkStart,chunkEnd));updateIndicator();persistOffset();tv.post(()->{if(render!=renderId||scroll!=active||!"reader".equals(screen))return;if(tv.getLayout()!=null){int within=Math.max(0,Math.min(tv.length(),wanted-chunkStart));int line=tv.getLayout().getLineForOffset(within);active.scrollTo(0,tv.getLayout().getLineTop(line)+tv.getTotalPaddingTop());}active.post(()->{if(render==renderId&&scroll==active){restoring=false;offset=wanted;updateIndicator();}});});}
     private int visibleOffset(){if(scroll==null||text==null||text.getLayout()==null)return offset;int y=Math.max(0,scroll.getScrollY()-text.getTotalPaddingTop());int line=text.getLayout().getLineForVertical(y);return clamp(chunkStart+text.getLayout().getLineStart(line));}
     private void updateIndicator(){if(indicator!=null&&book!=null)indicator.setText(String.format(Locale.US,"%.2f%% · блок %d/%d",percent(book,offset),chunkIndex+1,(book.text.length()+CHUNK-1)/CHUNK));}
     private void persistOffset(){if(current!=null&&book!=null)prefs.edit().putInt(key(current.fileId,"offset"),offset).apply();}
     private void saveLocal(){if(!"reader".equals(screen)||book==null||current==null)return;persistOffset();}
     private void toc(){if(book.chapters.isEmpty()){message("Оглавление не найдено");return;}String[] titles=new String[book.chapters.size()];for(int i=0;i<titles.length;i++)titles[i]=book.chapters.get(i).title;new AlertDialog.Builder(this).setTitle("Оглавление").setItems(titles,(d,i)->renderAt(book.chapters.get(i).offset)).setNegativeButton("Закрыть",null).show();}
-    private void pull(){if(api==null){message("Сначала войди на сервер");return;}final int id=current.fileId;async("Получение прогресса…",()->api.progress(id),r->{if(r==null){message("На сервере нет позиции");return;}double p=r.getDouble("percentage");new AlertDialog.Builder(this).setTitle("Перейти к позиции сервера?").setMessage(String.format(Locale.US,"%.2f%%. Переход приблизительный; изменится только локальная позиция.",p)).setPositiveButton("Перейти",(d,w)->{renderAt(fromPercent(book,p));syncLabel.setText("Получено с сервера");}).setNegativeButton("Отмена",null).show();});}
+    private void pull() {
+        if (api == null) {
+            message("Сначала войди на сервер");
+            return;
+        }
+        final int id = current.fileId;
+        async("Получение прогресса…", () -> api.progress(id), data -> {
+            if (data == null) {
+                message("На сервере нет позиции");
+                return;
+            }
+            Position remote = new Position(book, data);
+            new AlertDialog.Builder(this).setTitle("Перейти к позиции сервера?")
+                .setMessage(remote.description()+"\nИзменится только место на планшете.")
+                .setPositiveButton("Перейти", (d,w) -> {
+                    renderAt(remote.offset);
+                    syncLabel.setText("С сервера " + remote.description());
+                }).setNegativeButton("Отмена", null).show();
+        });
+    }
     @Override public void onBackPressed(){if(busy)return;if("reader".equals(screen)){offline();}else if("catalog".equals(screen)){libraries();}else if(!"home".equals(screen)){home();}else super.onBackPressed();}
 }

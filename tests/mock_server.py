@@ -6,7 +6,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BOOK = Path(__file__).with_name('test-book.fb2').read_bytes()
-PROGRESS = {'percentage': 0, 'cfi': None, 'pageNumber': None, 'textUpdatedAt': None}
+PROGRESS = {'percentage': 20, 'cfi': 'epubcfi(/6/4!/4/2/4/1:0)', 'pageNumber': None, 'textUpdatedAt': None}
 FILE = {'id': 42, 'format': 'fb2', 'role': 'primary', 'filename': 'test-book.fb2'}
 CARD = {'id': 7, 'title': 'Тест синхронизации Legacy', 'authors': ['Тест Legacy'], 'files': [FILE]}
 PREFIX = '/api/v1/'
@@ -51,12 +51,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(BOOK)
             return
         if path == 'books/files/42/progress':
-            if self.command == 'POST':
-                p = body.get('percentage')
-                if not isinstance(p, (int, float)) or not 0 <= p <= 100:
-                    return self.respond({'message': 'Invalid percentage'}, 400)
-                PROGRESS.update(percentage=p, cfi=body.get('cfi'))
-                return self.respond({}, 201)
+            if self.command != 'GET':
+                return self.respond({'message': 'Progress is read-only'}, 405)
             return self.respond(PROGRESS)
         return self.respond({'message': 'Not found'}, 404)
 

@@ -32,14 +32,15 @@ final class Api {
         return object(call("POST","libraries/"+id+"/books",q,true,true));
     }
     JSONObject book(int id) throws Exception { return object(call("GET","books/"+id,null,true,true)); }
-    JSONObject progress(int id) throws Exception { 
+    JSONObject progress(int id) throws Exception {
         byte[] raw = call("GET","books/files/"+id+"/progress",null,true,true);
         if (raw.length == 0 || "null".equals(string(raw).trim())) return null;
         JSONObject data = object(raw);
         double value = data.optDouble("percentage", Double.NaN);
         if (!(value >= 0 && value <= 100)) throw new IOException("Некорректный процент чтения");
+        if (value == 0 && data.isNull("cfi") && data.isNull("textUpdatedAt")) return null;
         return data;
-     }
+    }
     void download(int id, File target) throws Exception {
         call("GET", "books/files/"+id+"/download", null, true, true, target);
     }
