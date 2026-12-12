@@ -47,3 +47,16 @@ SHA-256 APK `c24f7b9ca674a2005a4a491ec2a773a990f42fdb657474a354331324f2213f22`
 Официальные PEM сохранены без изменений из [ISRG Root X1](https://github.com/letsencrypt/website/blob/main/static/certs/isrgrootx1.pem) и [ISRG Root X2](https://github.com/letsencrypt/website/blob/main/static/certs/isrg-root-x2.pem). Их SHA-256 по DER проверяется в TrustTest. См. [совместимость платформ](https://letsencrypt.org/docs/certificate-compatibility/).
 
 [Сборка № 6](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49001907448) на коммите ca33ccc прошла проверку API 19, 17 JVM-тестов, Android Lint, проверку подписей v1 и v2 и побайтовое сравнение двух PEM внутри APK. SHA-256 файла BookOrbit-Legacy-debug.apk равен c913e3ee50e68affad5e36e6568d509136946b8742515b5b7a4996d4afb75679.
+
+
+## HTTPS в 0.0.5
+
+После перехода на 0.0.4 на планшете открылась книга, но при проверке HTTPS остался TLS-HANDSHAKE. Это не устанавливает причину ошибки. Совместимость с современными шифрами и SNI проверяется отдельно от доверия к корневым сертификатам.
+
+На API 19 используется локальный SSLContext с [Conscrypt 2.5.3](https://github.com/google/conscrypt/blob/2.5.3/android/build.gradle). Учтён [набор шифров Android](https://developer.android.com/reference/javax/net/ssl/SSLSocket). Имя сервера передаётся при создании сокета. Адаптер KitKat получает имя из конструктора сокета. Прямой вызов Conscrypt.setHostname допустим только для сокетов, распознанных Conscrypt.isConscrypt. Системные провайдеры, проверка имени в HttpsURLConnection и настройки обратного прокси не изменяются. Conscrypt поставляется с нативными библиотеками и увеличивает размер установки. На устройстве требуется замерить фактическое потребление памяти.
+
+Проверка из экрана подключения выполняет GET /api/v1/auth/login-options. В отличие от авторизации ей не требуется учётная запись. В ответе пользователю показываются код HTTP и согласованный шифр либо класс проблемы и стадия проверки.
+
+Тест на эмуляторе API 19 использует временный сервер с TLS 1.2 и ECDHE-RSA-AES128-GCM-SHA256. Проверяются запрос через HttpsURLConnection по IP и отдельное TLS-соединение с доменным именем. Для второго запроса сервер требует заданное имя SNI. Тестовый центр сертификации создаётся только на время CI, его открытый сертификат включается исключительно в тестовый пакет Android. Отдельная проверка ожидает отказ от штатной конфигурации доверия для этой тестовой цепочки. Внешний сервер пользователя и его данные в CI не используются.
+
+[Сборка № 9](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49005872144) на коммите e228417 прошла компиляцию с API 19, 17 JVM-тестов, lint, проверку подписей v1 и v2 и установку на эмулятор Android 4.4.2 x86. Получен TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, проверено имя SNI и отклонена недоверенная тестовая цепочка. APK занимает 3 843 209 байт, SHA-256 b4aed41e2f9faf2795d411afd4fdfc2b17ad04c52611914a2c2fb53d6b56ccfc. Реальный вход на NAS с физического планшета этим тестом не подтверждён.
