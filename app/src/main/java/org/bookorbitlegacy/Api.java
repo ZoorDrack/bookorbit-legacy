@@ -3,6 +3,7 @@ package org.bookorbitlegacy;
 import android.os.Build;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
+import org.xmlpull.v1.XmlPullParser;
 import java.io.*;
 import java.net.*;
 import java.util.*;
@@ -14,6 +15,7 @@ final class Api {
     static final int BOOK_LIMIT = 16 * 1024 * 1024;
     final String base;
     private String token;
+    private KitKatTls kitKatTls;
     private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER);
     int userId;
 
@@ -52,41 +54,95 @@ final class Api {
     }
 
     void download(int id, File target) throws Exception {
-        call("GET", "books/files/" + id + "/download", null, true, true, target);
+        call("GET", "books/files/" + id + "/download", null, true, true, (in, length) -> {
+            try (FileOutputStream out = new FileOutputStream(target)) {
+                int count = copy(in, out, BOOK_LIMIT);
+                if (length >= 0 && length != count) throw new IOException("Неполная загрузка FB2");
+            }
+            return null;
+        });
+    }
+
+    static final class Reading {
+        final Fb2 book;
+        final boolean onlineOnly;
+
+        Reading(Fb2 book, boolean onlineOnly) {
+            this.book = book;
+            this.onlineOnly = onlineOnly;
+        }
+    }
+
+    Reading openFb2(int id, File cached, XmlPullParser parser) throws Exception {
+        if (cached.isFile()) return new Reading(parseFile(cached, parser), false);
+        File temp = File.createTempFile("fb2-", ".tmp", cached.getParentFile());
+        try {
+            try {
+                download(id, temp);
+            } catch (HttpError denied) {
+                if (denied.code != 403) throw denied;
+                // The inline endpoint authorizes reading separately. Never cache its bytes.
+                return call("GET", "books/files/" + id + "/serve", null, true, true,
+                        (in, length) -> new Reading(Fb2.parse(new LimitedInput(in, BOOK_LIMIT), parser), true));
+            }
+            Fb2 parsed = parseFile(temp, parser);
+            if (!temp.renameTo(cached)) throw new IOException("Не удалось сохранить FB2");
+            return new Reading(parsed, false);
+        } finally {
+            if (temp.exists()) temp.delete();
+        }
+    }
+
+    private static Fb2 parseFile(File file, XmlPullParser parser) throws Exception {
+        try (InputStream input = new BufferedInputStream(new FileInputStream(file))) {
+            return Fb2.parse(input, parser);
+        }
+    }
+
+    private interface Body<T> {
+        T read(InputStream input, int length) throws Exception;
     }
 
     private byte[] call(String method, String path, JSONObject body, boolean auth, boolean retry) throws Exception {
-        return call(method, path, body, auth, retry, null);
+        return call(method, path, body, auth, retry, JSON);
     }
 
-    private byte[] call(String method, String path, JSONObject body, boolean auth, boolean retry, File target) throws Exception {
+    private <T> T call(String method, String path, JSONObject body, boolean auth, boolean retry,
+                       Body<T> reader) throws Exception {
         if (path.endsWith("/progress") && !"GET".equals(method)) {
             throw new IOException("Запись прогресса отключена");
         }
         try {
-            return request(method, path, body, auth, target);
+            return request(method, path, body, auth, reader);
         } catch (HttpError e) {
             if (e.code == 401 && auth && retry) {
                 try {
-                    token = object(request("POST", "auth/refresh", new JSONObject(), false, null)).getString("accessToken");
+                    token = object(request("POST", "auth/refresh", new JSONObject(), false, JSON)).getString("accessToken");
+                } catch (javax.net.ssl.SSLException tls) {
+                    throw tls;
                 } catch (Exception ex) {
                     throw new IOException("Сессия истекла. Войди снова (меню подключения).", ex);
                 }
-                return request(method, path, body, true, target);
+                return request(method, path, body, true, reader);
             }
             throw e;
         }
     }
 
-    private byte[] request(String method, String path, JSONObject body, boolean auth, File target) throws Exception {
+    private static final int JSON_LIMIT = 2 * 1024 * 1024;
+    private static final Body<byte[]> JSON = (in, length) -> read(in, JSON_LIMIT);
+
+    private <T> T request(String method, String path, JSONObject body, boolean auth, Body<T> reader) throws Exception {
         URL url = new URL(base + "/api/v1/" + path);
         URI uri = url.toURI();
         HttpURLConnection c = (HttpURLConnection)url.openConnection();
         try {
             if (c instanceof HttpsURLConnection && Build.VERSION.SDK_INT < 20) {
                 HttpsURLConnection tls = (HttpsURLConnection)c;
-                tls.setSSLSocketFactory(new KitKatTls(tls.getSSLSocketFactory()));
+                if (kitKatTls == null) kitKatTls = LegacyTrust.create();
+                tls.setSSLSocketFactory(kitKatTls);
             }
+            c.setUseCaches(false);
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(12000);
             c.setReadTimeout(30000);
@@ -109,25 +165,13 @@ final class Api {
             int code = c.getResponseCode();
             cookies.put(uri, c.getHeaderFields());
             if (code < 200 || code >= 300) throw new HttpError(code, method, path);
-            if (target != null) {
-                if (code != 200) throw new HttpError(code, method, path);
-                int length = c.getContentLength();
-                if (length > BOOK_LIMIT) throw new IOException("FB2 больше 16 МБ");
-                try (InputStream input = c.getInputStream();
-                     FileOutputStream output = new FileOutputStream(target)) {
-                    int count = copy(input, output, BOOK_LIMIT);
-                    if (length >= 0 && length != count) throw new IOException("Неполная загрузка FB2");
-                }
-                return null;
-            }
-            if (code == 204) return new byte[0];
-            int limit = 2 * 1024 * 1024;
-            if (c.getContentLength() > limit) throw new IOException("Превышен лимит размера ответа: " + (limit / 1024 / 1024) + " МБ");
-            InputStream in = c.getInputStream();
-            try {
-                return read(in, limit);
-            } finally {
-                in.close();
+            boolean book = path.endsWith("/download") || path.endsWith("/serve");
+            if (book && code != 200) throw new HttpError(code, method, path);
+            int length = c.getContentLength();
+            int limit = book ? BOOK_LIMIT : JSON_LIMIT;
+            if (length > limit) throw new IOException(book ? "FB2 больше 16 МБ" : "Ответ больше 2 МБ");
+            try (InputStream input = c.getInputStream()) {
+                return reader.read(input, length);
             }
         } finally {
             c.disconnect();
@@ -161,10 +205,12 @@ final class Api {
 
     static final class HttpError extends IOException {
         final int code;
+        final String path;
 
         HttpError(int code, String method, String path) {
             super("HTTP " + code + " — " + method + " /api/v1/" + path);
             this.code = code;
+            this.path = path;
         }
     }
 }

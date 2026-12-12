@@ -37,6 +37,9 @@ jobs:
           "$tools/aapt" dump badging "$apk" > build/badging.txt
           grep -Fx "sdkVersion:'19'" build/badging.txt
           "$tools/apksigner" verify --verbose --min-sdk-version 19 "$apk"
+          for root in isrgrootx1.pem isrg-root-x2.pem; do
+            unzip -p "$apk" "legacy-ca/$root" | cmp - "app/src/main/resources/legacy-ca/$root"
+          done
           cp "$apk" BookOrbit-Legacy-debug.apk
           sha256sum BookOrbit-Legacy-debug.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt

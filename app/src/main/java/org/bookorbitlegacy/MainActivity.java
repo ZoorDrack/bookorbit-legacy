@@ -142,10 +142,12 @@ public final class MainActivity extends Activity {
     private void error(Exception e) {
         String msg = e instanceof JSONException ? "Неожиданный формат ответа BookOrbit" : e.getMessage();
         if (e instanceof javax.net.ssl.SSLException) {
-            msg = "Не удалось установить защищённое соединение. Проверь дату и время на планшете, "
-                    + "сертификат сервера и поддержку TLS 1.2.\n" + e.getClass().getSimpleName();
+            msg = LegacyTrust.describe(e);
         } else if (e instanceof java.net.UnknownHostException) {
             msg = "Не найден сервер. Проверь имя и подключение к сети.";
+        } else if (e instanceof Api.HttpError && ((Api.HttpError)e).code == 403
+                && ((Api.HttpError)e).path.endsWith("/serve")) {
+            msg = "Сервер запретил и чтение, и скачивание (HTTP 403). Проверь доступ к книге и библиотеке.";
         } else if (e instanceof Api.HttpError && ((Api.HttpError)e).code == 401) {
             msg = "Сервер отклонил вход. Проверь логин и пароль (HTTP 401).";
         }
@@ -202,7 +204,7 @@ public final class MainActivity extends Activity {
         indicator = null;
         syncLabel = null;
         reset("home");
-        heading("BookOrbit Legacy 0.0.3");
+        heading("BookOrbit Legacy 0.0.4");
         info(api == null ? "Сервер не подключён. Скачанные книги доступны без сети." : "Подключено: " + api.base);
         addButton(api == null ? "Подключиться к BookOrbit" : "Библиотеки", () -> {
             if (api == null) loginScreen(); else libraries();
@@ -362,6 +364,7 @@ public final class MainActivity extends Activity {
 
     private static final class Record {
         int fileId;
+        boolean onlineOnly;
         String name;
 
         Record(int i, String n) {
@@ -399,19 +402,9 @@ public final class MainActivity extends Activity {
             }
             if (chosen == null) throw new IOException("У книги нет файла FB2. Другие форматы в прототипе не поддерживаются.");
             Record r = new Record(chosen.getInt("id"), title(detail));
-            File f = file(r.fileId);
-            Fb2 parsed;
-            if (!f.isFile()) {
-                File temp = File.createTempFile("fb2-", ".tmp", directory());
-                try {
-                    api.download(r.fileId, temp);
-                    parsed = Fb2.parse(temp);
-                    if (!temp.renameTo(f)) throw new IOException("Не удалось сохранить FB2");
-                } finally {
-                    if (temp.exists()) temp.delete();
-                }
-            } else parsed = Fb2.parse(f);
-            prefs.edit().putString(key(r.fileId, "name"), r.name).apply();
+            Api.Reading reading = api.openFb2(r.fileId, file(r.fileId), android.util.Xml.newPullParser());
+            r.onlineOnly = reading.onlineOnly;
+            if (!r.onlineOnly) prefs.edit().putString(key(r.fileId, "name"), r.name).apply();
             JSONObject remote = null;
             String warning = null;
             try {
@@ -419,7 +412,7 @@ public final class MainActivity extends Activity {
             } catch (Exception e) {
                 warning = e.getMessage();
             }
-            return new Opened(r, parsed, remote, warning);
+            return new Opened(r, reading.book, remote, warning);
         }, this::chooseInitial);
     }
 
@@ -500,7 +493,7 @@ public final class MainActivity extends Activity {
     private void chooseInitial(Opened o) {
         String k = key(o.record.fileId, "offset");
         int saved = prefs.getInt(k, 0);
-        if (o.warning != null) message("Позиция сервера недоступна. Открыта локальная копия.");
+        if (o.warning != null) message("Позиция сервера недоступна. Используется место на планшете.");
         if (o.remote == null) {
             openReader(o, saved);
             return;
@@ -525,6 +518,7 @@ public final class MainActivity extends Activity {
 
     private void openReader(Opened o, int at) {
         current = o.record;
+        if (current.onlineOnly) message("Книга открыта для чтения. Скачивание недоступно (HTTP 403).");
         book = o.book;
         offset = clamp(at);
         reader();
@@ -653,7 +647,7 @@ public final class MainActivity extends Activity {
     }
 
     private void updateIndicator() {
-        if (indicator != null && book != null) indicator.setText(String.format(Locale.US, "%.2f%% · блок %d/%d", percent(book, offset), chunkIndex + 1, (book.text.length() + CHUNK - 1) / CHUNK));
+        if (indicator != null && book != null) indicator.setText((current.onlineOnly ? "Без скачивания · " : "") + String.format(Locale.US, "%.2f%% · блок %d/%d", percent(book, offset), chunkIndex + 1, (book.text.length() + CHUNK - 1) / CHUNK));
     }
 
     private void persistOffset() {

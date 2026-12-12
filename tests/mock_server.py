@@ -43,7 +43,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({'items': [CARD], 'total': 1, 'page': 0, 'size': 50})
         if path == 'books/7' and self.command == 'GET':
             return self.respond(CARD)
-        if path == 'books/files/42/download' and self.command == 'GET':
+        if path == 'books/files/42/download' and getattr(self.server, 'read_only', False):
+            return self.respond({'message': 'Download forbidden'}, 403)
+        if path in ('books/files/42/download', 'books/files/42/serve') and self.command == 'GET':
             self.send_response(200)
             self.send_header('Content-Type', 'application/x-fictionbook+xml')
             self.send_header('Content-Length', str(len(BOOK)))
@@ -63,6 +65,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8097)
+    parser.add_argument('--read-only', action='store_true', help='Deny downloads but allow inline reading')
     args = parser.parse_args()
     print(f'Mock: http://{args.host}:{args.port} (demo/demo, no real data)', flush=True)
-    ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    server.read_only = args.read_only
+    server.serve_forever()
