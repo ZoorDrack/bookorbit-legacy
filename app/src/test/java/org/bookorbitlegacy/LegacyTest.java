@@ -8,6 +8,41 @@ import org.kxml2.io.KXmlParser;
 import static org.junit.Assert.*;
 
 public class LegacyTest {
+    @Test public void domainAndProxyPathDefaultToHttps() throws Exception {
+        assertEquals("https://books.example.org", new Api(" books.example.org/ ").base);
+        assertEquals("https://books.example.org:8096", new Api("books.example.org:8096").base);
+        assertEquals("https://books.example.org/proxy",
+                new Api("HTTPS://books.example.org/proxy/api/v1/").base);
+        assertEquals("https://192.168.1.2.example.org", new Api("192.168.1.2.example.org").base);
+        assertEquals("https://172.32.0.1", new Api("172.32.0.1").base);
+    }
+
+    @Test public void privateIpPortAndExplicitSchemes() throws Exception {
+        assertEquals("http://192.168.1.2:8096", new Api("192.168.1.2:8096").base);
+        assertEquals("http://10.0.0.2:8096", new Api("10.0.0.2:8096/api/v1/").base);
+        assertEquals("http://172.31.0.1", new Api("172.31.0.1").base);
+        assertEquals("https://10.0.0.2:443", new Api("10.0.0.2:443").base);
+        assertEquals("https://10.0.0.2:8096", new Api("https://10.0.0.2:8096").base);
+        assertEquals("http://nas:8096", new Api("HTTP://nas:8096/").base);
+    }
+
+    @Test public void invalidServerNeverEchoesInput() {
+        for (String value : new String[]{null, "", " ", "https://", "ftp://server", "https:/broken",
+                "server:", "host:0", "host:65536", "host:abc", "user:secret@host", "host?secret", "host#secret",
+                "bad name", "//host/path://bad", "https://server:8080/?secret"}) {
+            IOException e = assertThrows(IOException.class, () -> new Api(value));
+            assertFalse(e.getMessage().contains("secret"));
+        }
+    }
+
+    @Test public void kitKatEnablesTls12() throws Exception {
+        KitKatTls factory = new KitKatTls((javax.net.ssl.SSLSocketFactory)
+                javax.net.ssl.SSLSocketFactory.getDefault());
+        try (javax.net.ssl.SSLSocket socket = (javax.net.ssl.SSLSocket) factory.createSocket()) {
+            assertArrayEquals(new String[]{"TLSv1.2"}, socket.getEnabledProtocols());
+        }
+    }
+
     private Fb2 parse(String xml) throws Exception {
         return Fb2.parse(new ByteArrayInputStream(xml.getBytes("UTF-8")), new KXmlParser());
     }
@@ -68,7 +103,7 @@ public class LegacyTest {
         server.start();
         File file = File.createTempFile("legacy", ".fb2");
         try {
-            Api api = new Api(server.url("/api/v1/").toString());
+            Api api = new Api("127.0.0.1:" + server.getPort() + "/api/v1/");
             api.login("demo", "demo");
             assertEquals(11, api.userId);
             assertEquals(1, api.libraries().getJSONObject(0).getInt("id"));

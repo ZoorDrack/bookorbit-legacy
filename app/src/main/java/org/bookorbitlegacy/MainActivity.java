@@ -141,6 +141,14 @@ public final class MainActivity extends Activity {
 
     private void error(Exception e) {
         String msg = e instanceof JSONException ? "Неожиданный формат ответа BookOrbit" : e.getMessage();
+        if (e instanceof javax.net.ssl.SSLException) {
+            msg = "Не удалось установить защищённое соединение. Проверь дату и время на планшете, "
+                    + "сертификат сервера и поддержку TLS 1.2.\n" + e.getClass().getSimpleName();
+        } else if (e instanceof java.net.UnknownHostException) {
+            msg = "Не найден сервер. Проверь имя и подключение к сети.";
+        } else if (e instanceof Api.HttpError && ((Api.HttpError)e).code == 401) {
+            msg = "Сервер отклонил вход. Проверь логин и пароль (HTTP 401).";
+        }
         if (msg == null) msg = e.getClass().getSimpleName();
         new AlertDialog.Builder(this).setTitle("Ошибка").setMessage(msg).setPositiveButton("OK", null).show();
     }
@@ -194,7 +202,7 @@ public final class MainActivity extends Activity {
         indicator = null;
         syncLabel = null;
         reset("home");
-        heading("BookOrbit Legacy 0.0.2");
+        heading("BookOrbit Legacy 0.0.3");
         info(api == null ? "Сервер не подключён. Скачанные книги доступны без сети." : "Подключено: " + api.base);
         addButton(api == null ? "Подключиться к BookOrbit" : "Библиотеки", () -> {
             if (api == null) loginScreen(); else libraries();
@@ -218,11 +226,22 @@ public final class MainActivity extends Activity {
         reset("login");
         heading("Подключение");
         EditText server = field("Адрес сервера", prefs.getString("server", DEFAULT_SERVER), false);
+        server.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        info("Пример адреса: books.example.org или 10.0.0.2:8096. Для домена используется HTTPS.");
         EditText username = field("Имя пользователя", prefs.getString("username", ""), false);
         EditText password = field("Пароль", "", true);
         info("Пароль и токены не сохраняются после завершения процесса. HTTP не шифруется: используй только доверенную домашнюю сеть; для внешнего доступа — HTTPS или VPN.");
         addButton("Войти", () -> {
-            String url = server.getText().toString();
+            final Api connection;
+            try {
+                connection = new Api(server.getText().toString());
+            } catch (IOException e) {
+                server.setError(e.getMessage());
+                server.requestFocus();
+                return;
+            }
+            server.setText(connection.base);
             String u = username.getText().toString().trim();
             String p = password.getText().toString();
             if (u.isEmpty() || p.isEmpty()) {
@@ -230,9 +249,8 @@ public final class MainActivity extends Activity {
                 return;
             }
             Runnable go = () -> async("Подключение…", () -> {
-                Api a = new Api(url);
-                a.login(u, p);
-                return a;
+                connection.login(u, p);
+                return connection;
             }, (a) -> {
                 api = a;
                 scope = scopeKey(a.base, a.userId);
@@ -240,7 +258,15 @@ public final class MainActivity extends Activity {
                 password.setText("");
                 libraries();
             });
-            if (url.trim().toLowerCase(Locale.US).startsWith("http://")) new AlertDialog.Builder(this).setTitle("Незашифрованный HTTP").setMessage("Логин, пароль и данные передаются без TLS. Продолжить только в доверенной локальной сети?").setNegativeButton("Отмена", null).setPositiveButton("Продолжить", (d,w) -> go.run()).show(); else go.run();
+            if (connection.base.startsWith("http://")) {
+                new AlertDialog.Builder(this).setTitle("Незашифрованный HTTP")
+                        .setMessage(connection.base + "\nЛогин и пароль передаются открыто. "
+                                + "Продолжить в доверенной локальной сети?")
+                        .setNegativeButton("Отмена", null)
+                        .setPositiveButton("Продолжить", (d,w) -> go.run()).show();
+            } else {
+                go.run();
+            }
         });
         addButton("Назад", this::home);
     }
@@ -261,7 +287,7 @@ public final class MainActivity extends Activity {
             reset("libraries");
             heading("Библиотеки");
             addButton("← Главное меню", this::home);
-            if (list.length() == 0) info("Нет доступных библиотек");
+            if (list.length() == 0) info("Вход выполнен. Нет доступных библиотек. Проверь права пользователя на сервере.");
             ArrayList<String> names = new ArrayList<>();
             ArrayList<Integer> ids = new ArrayList<>();
             for (int i = 0; i < list.length(); i++) {

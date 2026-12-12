@@ -1,5 +1,7 @@
 package org.bookorbitlegacy;
 
+import android.os.Build;
+import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 import java.io.*;
 import java.net.*;
@@ -15,12 +17,8 @@ final class Api {
     private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER);
     int userId;
 
-    Api(String address) throws Exception {
-        String s = address.trim().replaceAll("/+$", "");
-        if (s.endsWith("/api/v1")) s = s.substring(0, s.length() - 7);
-        URI u = new URI(s);
-        if (!("http".equalsIgnoreCase(u.getScheme()) || "https".equalsIgnoreCase(u.getScheme())) || u.getHost() == null || u.getUserInfo() != null || u.getQuery() != null || u.getFragment() != null) throw new IOException("Укажи адрес вида http://server:8096");
-        base = s;
+    Api(String address) throws IOException {
+        base = ServerAddress.normalize(address);
     }
 
     JSONObject login(String user, String password) throws Exception {
@@ -85,6 +83,10 @@ final class Api {
         URI uri = url.toURI();
         HttpURLConnection c = (HttpURLConnection)url.openConnection();
         try {
+            if (c instanceof HttpsURLConnection && Build.VERSION.SDK_INT < 20) {
+                HttpsURLConnection tls = (HttpsURLConnection)c;
+                tls.setSSLSocketFactory(new KitKatTls(tls.getSSLSocketFactory()));
+            }
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(12000);
             c.setReadTimeout(30000);
