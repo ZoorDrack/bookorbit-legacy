@@ -48,8 +48,9 @@ final class KitKatTls extends SSLSocketFactory {
             supported.retainAll(Arrays.asList("TLSv1.2", "TLSv1.3"));
             if (!supported.isEmpty()) {
                 tls.setEnabledProtocols(supported.toArray(new String[0]));
-                // Some KitKat URL handlers create a layered socket without configuring SNI.
-                if (origin != null) Conscrypt.setHostname(tls, origin);
+                // KitKat wraps the provider socket. Its adapter takes the peer name from
+                // createSocket and forwards Android's own SNI setup to the delegate.
+                if (origin != null && Conscrypt.isConscrypt(tls)) Conscrypt.setHostname(tls, origin);
                 return tls;
             }
         }

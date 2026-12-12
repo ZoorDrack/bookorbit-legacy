@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 class Probe(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200 if self.connection.correct_name else 421)
+        self.send_response(200 if self.path == "/ip" or self.connection.correct_name else 421)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
