@@ -36,3 +36,14 @@
 [Запуск № 4](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/48986944684) на коммите `15a07a5` прошёл компиляцию исходников с android.jar API 19, assembleDebug, пять JVM-тестов, lintDebug, проверку minSdk в APK и apksigner для API 19. Схемы v1 и v2 подтверждены. Предупреждение apksigner касается служебного файла AGP в META-INF без защиты v1. Проверка подписи завершилась успешно. Физический запуск на KitKat не выполнялся.
 
 SHA-256 APK `c24f7b9ca674a2005a4a491ec2a773a990f42fdb657474a354331324f2213f22`
+
+
+## Дополнение 0.0.4
+
+Скачивание требует LibraryDownload, а /serve использует getFileInfo с verifyFileAccess. После отказа на скачивание сервер сам решает, разрешить ли чтение. В этом режиме HTTP-кеш выключен, XML разбирается из ограниченного потока. Тело ответа не записывается на диск.
+
+На устройстве наблюдался SSLHandshakeException. Происхождение сертификата от Let’s Encrypt подтверждено владельцем. Отсутствие доверенного корня на KitKat является вероятной причиной. Проверка конкретной цепочки, её промежуточных сертификатов и набора шифров на планшете ещё не выполнена.
+
+Официальные PEM сохранены без изменений из [ISRG Root X1](https://github.com/letsencrypt/website/blob/main/static/certs/isrgrootx1.pem) и [ISRG Root X2](https://github.com/letsencrypt/website/blob/main/static/certs/isrg-root-x2.pem). Их SHA-256 по DER проверяется в TrustTest. См. [совместимость платформ](https://letsencrypt.org/docs/certificate-compatibility/).
+
+[Сборка № 6](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49001907448) на коммите ca33ccc прошла проверку API 19, 17 JVM-тестов, Android Lint, проверку подписей v1 и v2 и побайтовое сравнение двух PEM внутри APK. SHA-256 файла BookOrbit-Legacy-debug.apk равен c913e3ee50e68affad5e36e6568d509136946b8742515b5b7a4996d4afb75679.
