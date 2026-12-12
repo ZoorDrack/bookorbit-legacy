@@ -1,0 +1,17 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'org.bookorbitlegacy'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'org.bookorbitlegacy'
+        minSdk 19
+        targetSdk 28
+        versionCode 2
+        versionName '0.0.2'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    lint { abortOnError true }
+}
