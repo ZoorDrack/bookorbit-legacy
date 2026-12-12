@@ -10,6 +10,7 @@ import javax.net.ssl.*;
 
 /** Extra public roots for KitKat, local to this client. HTTPS still checks the hostname. */
 final class LegacyTrust implements X509TrustManager {
+    volatile String stage = "INIT";
     private final X509TrustManager system;
     private final X509TrustManager isrg;
 
@@ -18,11 +19,8 @@ final class LegacyTrust implements X509TrustManager {
         this.isrg = isrg;
     }
 
-    static KitKatTls create() throws GeneralSecurityException, IOException {
-        SSLContext context = SSLContext.getInstance("TLS");
-        LegacyTrust trust = new LegacyTrust(manager(null), manager(roots()));
-        context.init(null, new TrustManager[]{trust}, null);
-        return new KitKatTls(context.getSocketFactory());
+    static LegacyTrust create() throws GeneralSecurityException, IOException {
+        return new LegacyTrust(manager(null), manager(roots()));
     }
 
     static KeyStore roots() throws GeneralSecurityException, IOException {
@@ -53,13 +51,16 @@ final class LegacyTrust implements X509TrustManager {
     @Override public void checkServerTrusted(X509Certificate[] chain, String authType)
             throws CertificateException {
         try {
+            stage = "CERT";
             system.checkServerTrusted(chain, authType);
+            stage = "SYSTEM";
         } catch (CertificateException systemFailure) {
             // Validate the full path again against the two ISRG roots. No trust-all path.
             if (chain == null || chain.length == 0) throw systemFailure;
             chain[0].checkValidity();
             try {
                 isrg.checkServerTrusted(chain, authType);
+                stage = "ISRG";
             } catch (CertificateException rejected) {
                 throw systemFailure;
             }
@@ -83,8 +84,19 @@ final class LegacyTrust implements X509TrustManager {
     // Only show classified reasons. Exception messages may contain private server details.
     static String describe(Throwable error) {
         boolean cert = false, protocol = false, handshake = false;
+        String signal = null;
         for (int i = 0; i < 12 && error != null; i++, error = error.getCause()) {
             String detail = String.valueOf(error.getMessage()).toLowerCase(Locale.US);
+            if ("tls-provider".equals(detail)) return "TLS-PROVIDER · Не удалось загрузить Conscrypt.";
+            if (detail.contains("unrecognized_name") || detail.contains("unrecognized name")) {
+                return "TLS-SNI · Сервер не принял указанное имя хоста.";
+            }
+            if (detail.contains("alert handshake failure") || detail.contains("handshake_failure")
+                    || detail.contains("alert number 40")) signal = "ALERT-40";
+            if (detail.contains("wrong version number") || detail.contains("unknown protocol")) signal = "NOT-TLS";
+            if (detail.contains("connection reset")) signal = "RESET";
+            if (error instanceof java.io.EOFException || detail.contains("closed by peer")
+                    || detail.contains("unexpected eof") || detail.contains("connection closed")) signal = "EOF";
             if (error instanceof CertificateExpiredException || error instanceof CertificateNotYetValidException
                     || detail.contains("not yet valid") || detail.contains("certificate expired")) {
                 return "TLS-DATE · Проверь дату и время на планшете и срок действия сертификата.";
@@ -101,7 +113,10 @@ final class LegacyTrust implements X509TrustManager {
         }
         if (cert) return "TLS-CERT · Не удалось проверить цепочку сертификатов. Проверь промежуточные сертификаты на сервере.";
         if (protocol) return "TLS-PROTOCOL · Проверь совместимость протоколов и шифров TLS с Android 4.4.";
-        if (handshake) return "TLS-HANDSHAKE · Сервер и планшет не установили защищённое соединение. Причина не указана.";
+        if ("ALERT-40".equals(signal)) return "TLS-ALERT-40 · Сервер отклонил параметры TLS.";
+        if ("NOT-TLS".equals(signal)) return "TLS-PORT · Проверь порт HTTPS на сервере.";
+        if (signal != null) return "TLS-" + signal + " · Соединение прервано во время обмена TLS.";
+        if (handshake) return "TLS-HANDSHAKE · Защищённое соединение не установлено.";
         return "TLS-IO · Ошибка защищённого соединения.";
     }
 }

@@ -6,26 +6,55 @@ import java.net.Socket;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
-/** On API 19 enable TLS 1.2 on the platform socket, keeping system trust and hostname checks. */
+import java.security.GeneralSecurityException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.TrustManager;
+import org.conscrypt.Conscrypt;
+
+/** One TLS context per KitKat API session. No change to global security providers. */
 final class KitKatTls extends SSLSocketFactory {
     private final SSLSocketFactory delegate;
+    private final LegacyTrust trust;
+    private final String origin;
 
-    KitKatTls(SSLSocketFactory delegate) {
+    static KitKatTls create(String host, LegacyTrust trust) throws IOException {
+        try {
+            SSLContext context = SSLContext.getInstance("TLS", Conscrypt.newProvider());
+            context.init(null, new TrustManager[]{trust}, null);
+            return new KitKatTls(context.getSocketFactory(), host, trust);
+        } catch (GeneralSecurityException | LinkageError | RuntimeException e) {
+            throw new SSLException("TLS-PROVIDER", e);
+        }
+    }
+
+    KitKatTls(SSLSocketFactory delegate, String origin, LegacyTrust trust) {
         this.delegate = delegate;
+        this.origin = origin;
+        this.trust = trust;
+    }
+
+    String stage() {
+        return trust.stage;
     }
 
     private Socket configure(Socket socket) throws IOException {
         if (socket instanceof SSLSocket) {
             SSLSocket tls = (SSLSocket) socket;
-            for (String protocol : tls.getSupportedProtocols()) {
-                if ("TLSv1.2".equals(protocol)) {
-                    tls.setEnabledProtocols(new String[]{protocol});
-                    return tls;
-                }
+            trust.stage = "HELLO";
+            ArrayList<String> supported = new ArrayList<>(Arrays.asList(tls.getSupportedProtocols()));
+            supported.retainAll(Arrays.asList("TLSv1.2", "TLSv1.3"));
+            if (!supported.isEmpty()) {
+                tls.setEnabledProtocols(supported.toArray(new String[0]));
+                // Some KitKat URL handlers create a layered socket without configuring SNI.
+                if (origin != null) Conscrypt.setHostname(tls, origin);
+                return tls;
             }
         }
         socket.close();
-        throw new IOException("На устройстве недоступен TLS 1.2");
+        throw new SSLException("No protocols: TLS 1.2+");
     }
 
     @Override public String[] getDefaultCipherSuites() { return delegate.getDefaultCipherSuites(); }

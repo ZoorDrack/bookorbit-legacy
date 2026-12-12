@@ -204,7 +204,7 @@ public final class MainActivity extends Activity {
         indicator = null;
         syncLabel = null;
         reset("home");
-        heading("BookOrbit Legacy 0.0.4");
+        heading("BookOrbit Legacy 0.0.5");
         info(api == null ? "Сервер не подключён. Скачанные книги доступны без сети." : "Подключено: " + api.base);
         addButton(api == null ? "Подключиться к BookOrbit" : "Библиотеки", () -> {
             if (api == null) loginScreen(); else libraries();
@@ -269,6 +269,12 @@ public final class MainActivity extends Activity {
             } else {
                 go.run();
             }
+        });
+        addButton("Проверить HTTPS без входа", () -> {
+            String address = server.getText().toString();
+            async("Проверка HTTPS…", () -> new Api(address).checkHttps(),
+                    result -> new AlertDialog.Builder(this).setTitle("Проверка HTTPS")
+                            .setMessage(result).setPositiveButton("ОК", null).show());
         });
         addButton("Назад", this::home);
     }

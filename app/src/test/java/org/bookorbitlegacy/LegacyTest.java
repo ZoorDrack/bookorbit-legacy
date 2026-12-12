@@ -37,9 +37,10 @@ public class LegacyTest {
 
     @Test public void kitKatEnablesTls12() throws Exception {
         KitKatTls factory = new KitKatTls((javax.net.ssl.SSLSocketFactory)
-                javax.net.ssl.SSLSocketFactory.getDefault());
+                javax.net.ssl.SSLSocketFactory.getDefault(), null, LegacyTrust.create());
         try (javax.net.ssl.SSLSocket socket = (javax.net.ssl.SSLSocket) factory.createSocket()) {
-            assertArrayEquals(new String[]{"TLSv1.2"}, socket.getEnabledProtocols());
+            assertTrue(java.util.Arrays.asList(socket.getEnabledProtocols()).contains("TLSv1.2"));
+            for (String p : socket.getEnabledProtocols()) assertTrue(p.equals("TLSv1.2") || p.equals("TLSv1.3"));
         }
     }
 

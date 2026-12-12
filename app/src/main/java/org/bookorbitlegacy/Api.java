@@ -118,9 +118,8 @@ final class Api {
             if (e.code == 401 && auth && retry) {
                 try {
                     token = object(request("POST", "auth/refresh", new JSONObject(), false, JSON)).getString("accessToken");
-                } catch (javax.net.ssl.SSLException tls) {
-                    throw tls;
                 } catch (Exception ex) {
+                    if (ex.getCause() instanceof javax.net.ssl.SSLException) throw ex;
                     throw new IOException("Сессия истекла. Войди снова (меню подключения).", ex);
                 }
                 return request(method, path, body, true, reader);
@@ -132,20 +131,45 @@ final class Api {
     private static final int JSON_LIMIT = 2 * 1024 * 1024;
     private static final Body<byte[]> JSON = (in, length) -> read(in, JSON_LIMIT);
 
+    private void configure(HttpURLConnection c) throws Exception {
+        if (c instanceof HttpsURLConnection && Build.VERSION.SDK_INT < 20) {
+            if (kitKatTls == null) kitKatTls = KitKatTls.create(c.getURL().getHost(), LegacyTrust.create());
+            ((HttpsURLConnection)c).setSSLSocketFactory(kitKatTls);
+        }
+        c.setUseCaches(false);
+        c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(12000);
+        c.setReadTimeout(30000);
+    }
+
+    // Fresh Api from the login screen, no password, bearer, cookie or redirect.
+    String checkHttps() throws Exception {
+        if (!base.startsWith("https://")) throw new IOException("Для проверки укажи адрес HTTPS.");
+        HttpsURLConnection c = (HttpsURLConnection)new URL(base + "/api/v1/auth/login-options").openConnection();
+        try {
+            configure(c);
+            c.setRequestMethod("GET");
+            int code = c.getResponseCode();
+            return "HTTPS работает. HTTP " + code + "\n" + c.getCipherSuite()
+                    + (kitKatTls == null ? "" : "\nConscrypt · " + kitKatTls.stage());
+        } catch (javax.net.ssl.SSLException e) {
+            throw tlsFailure(e);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private IOException tlsFailure(javax.net.ssl.SSLException error) {
+        String stage = kitKatTls == null ? "" : "\nConscrypt · " + kitKatTls.stage();
+        return new IOException(LegacyTrust.describe(error) + stage, error);
+    }
+
     private <T> T request(String method, String path, JSONObject body, boolean auth, Body<T> reader) throws Exception {
         URL url = new URL(base + "/api/v1/" + path);
         URI uri = url.toURI();
         HttpURLConnection c = (HttpURLConnection)url.openConnection();
         try {
-            if (c instanceof HttpsURLConnection && Build.VERSION.SDK_INT < 20) {
-                HttpsURLConnection tls = (HttpsURLConnection)c;
-                if (kitKatTls == null) kitKatTls = LegacyTrust.create();
-                tls.setSSLSocketFactory(kitKatTls);
-            }
-            c.setUseCaches(false);
-            c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(12000);
-            c.setReadTimeout(30000);
+            configure(c);
             c.setRequestMethod(method);
             c.setRequestProperty("Accept", "*/*");
             if (auth && token != null) c.setRequestProperty("Authorization", "Bearer " + token);
@@ -173,6 +197,8 @@ final class Api {
             try (InputStream input = c.getInputStream()) {
                 return reader.read(input, length);
             }
+        } catch (javax.net.ssl.SSLException e) {
+            throw tlsFailure(e);
         } finally {
             c.disconnect();
         }

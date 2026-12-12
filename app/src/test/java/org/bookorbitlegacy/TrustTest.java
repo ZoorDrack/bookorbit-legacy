@@ -21,9 +21,7 @@ public class TrustTest {
         assertEquals(2, roots.size());
         assertEquals("96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6", hash(roots, "isrgrootx1.pem"));
         assertEquals("69729b8e15a86efc177a57afb7171dfc64add28c2fca8cf1507e34453ccb1470", hash(roots, "isrg-root-x2.pem"));
-        try (SSLSocket socket = (SSLSocket) LegacyTrust.create().createSocket()) {
-            assertArrayEquals(new String[]{"TLSv1.2"}, socket.getEnabledProtocols());
-        }
+        assertEquals("INIT", LegacyTrust.create().stage);
     }
 
     @Test public void bothTrustPathsRequireAValidChain() throws Exception {
@@ -44,6 +42,10 @@ public class TrustTest {
     }
 
     @Test public void diagnosticsDoNotEchoSecrets() {
+        assertTrue(LegacyTrust.describe(new SSLHandshakeException("sslv3 alert handshake failure"))
+                .startsWith("TLS-ALERT-40"));
+        assertTrue(LegacyTrust.describe(new SSLHandshakeException("unrecognized_name")).startsWith("TLS-SNI"));
+        assertTrue(LegacyTrust.describe(new SSLHandshakeException("connection reset")).startsWith("TLS-RESET"));
         SSLHandshakeException outer = new SSLHandshakeException("private");
         outer.initCause(new CertificateExpiredException("private"));
         assertTrue(LegacyTrust.describe(outer).startsWith("TLS-DATE"));

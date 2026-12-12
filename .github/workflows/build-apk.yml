@@ -24,9 +24,11 @@ jobs:
           gradle-version: '8.11.1'
       - name: Check Android 4.4 API surface
         run: |
+          gradle --no-daemon :app:kitKatClasspath
           mkdir -p build/kitkat
           javac -encoding UTF-8 -source 8 -target 8 -d build/kitkat \
             -bootclasspath "$ANDROID_HOME/platforms/android-19/android.jar:$ANDROID_HOME/build-tools/35.0.0/core-lambda-stubs.jar" \
+            -classpath app/build/kitkat/classes.jar \
             app/src/main/java/org/bookorbitlegacy/*.java
       - name: Build, test and lint
         run: gradle --no-daemon --continue :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
@@ -40,9 +42,15 @@ jobs:
           for root in isrgrootx1.pem isrg-root-x2.pem; do
             unzip -p "$apk" "legacy-ca/$root" | cmp - "app/src/main/resources/legacy-ca/$root"
           done
+          for abi in armeabi-v7a x86; do
+            unzip -t "$apk" "lib/$abi/libconscrypt_jni.so"
+          done
           cp "$apk" BookOrbit-Legacy-debug.apk
           sha256sum BookOrbit-Legacy-debug.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      - name: Verify KitKat HTTPS on Android 4.4
+        timeout-minutes: 9
+        run: bash tests/kitkat-ci.sh
       - uses: actions/upload-artifact@v6
         with:
           name: bookorbit-legacy-debug

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Run only on an ephemeral GitHub-hosted Linux runner.
+set -euo pipefail
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+fixture="$(mktemp -d)"
+assets=app/src/androidTest/assets
+mkdir -p "$assets"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Legacy CI root' \
+  -keyout "$fixture/ca.key" -out "$assets/probe-ca.pem" 2>/dev/null
+openssl req -new -newkey rsa:2048 -nodes -subj '/CN=reader.example.org' \
+  -keyout "$fixture/server.key" -out "$fixture/request.csr" 2>/dev/null
+printf 'subjectAltName=IP:10.0.2.2,DNS:reader.example.org\nextendedKeyUsage=serverAuth\n' > "$fixture/ext"
+openssl x509 -req -in "$fixture/request.csr" -CA "$assets/probe-ca.pem" -CAkey "$fixture/ca.key" \
+  -CAcreateserial -days 1 -extfile "$fixture/ext" -out "$fixture/server.pem"
+python3 tests/kitkat_tls.py "$fixture/server.pem" "$fixture/server.key" &
+server_pid=$!
+trap 'kill "$server_pid" || true; adb emu kill || true' EXIT
+sdkmanager --include_obsolete 'emulator' 'platform-tools' 'system-images;android-19;default;x86'
+echo no | avdmanager create avd --force --name Legacy19 --package 'system-images;android-19;default;x86'
+sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+adb start-server
+emulator -avd Legacy19 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect \
+  -accel on -memory 1024 > "$fixture/emulator.log" 2>&1 &
+emu=$!
+gradle --no-daemon :app:assembleDebugAndroidTest
+for count in {1..100}; do
+  if ! kill -0 "$emu" 2>/dev/null; then tail -80 "$fixture/emulator.log"; exit 1; fi
+  if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+  sleep 2
+done
+adb shell getprop ro.build.version.release
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+timeout 90 adb shell am instrument -w org.bookorbitlegacy.test/org.bookorbitlegacy.KitKatProbe | tee "$fixture/report"
+grep -q KITKAT_TLS_OK "$fixture/report" || { adb logcat -d -s AndroidRuntime:E; exit 1; }

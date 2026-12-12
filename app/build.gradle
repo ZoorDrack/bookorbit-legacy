@@ -6,8 +6,9 @@ android {
         applicationId 'org.bookorbitlegacy'
         minSdk 19
         targetSdk 34
-        versionCode 4
-        versionName '0.0.4'
+        versionCode 5
+        versionName '0.0.5'
+        testInstrumentationRunner 'org.bookorbitlegacy.KitKatProbe'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
@@ -16,10 +17,21 @@ android {
     lint { abortOnError true }
 }
 
+def tlsProvider = 'org.conscrypt:conscrypt-android:2.5.3'
+configurations { kitKatAar }
+
 dependencies {
+    implementation tlsProvider
+    kitKatAar(tlsProvider + '@aar')
     testImplementation 'com.squareup.okhttp3:okhttp-tls:3.14.9'
     testImplementation 'com.squareup.okhttp3:mockwebserver:3.14.9'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'net.sf.kxml:kxml2:2.3.0'
     testImplementation 'org.json:json:20240303'
+}
+
+// Compile our sources against the real API 19 stubs, plus the same provider as the APK.
+tasks.register('kitKatClasspath', Copy) {
+    from({ zipTree(configurations.kitKatAar.singleFile) }) { include 'classes.jar' }
+    into layout.buildDirectory.dir('kitkat')
 }
