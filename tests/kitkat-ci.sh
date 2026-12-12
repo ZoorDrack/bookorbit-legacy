@@ -14,7 +14,10 @@ openssl x509 -req -in "$fixture/request.csr" -CA "$assets/probe-ca.pem" -CAkey "
   -CAcreateserial -days 1 -extfile "$fixture/ext" -out "$fixture/server.pem"
 python3 tests/kitkat_tls.py "$fixture/server.pem" "$fixture/server.key" &
 server_pid=$!
-trap 'kill "$server_pid" || true; adb emu kill || true' EXIT
+python3 tests/demo_conflict.py
+python3 tests/mock_server.py --port 18097 --sync &
+mock_pid=$!
+trap 'kill "$mock_pid" "$server_pid" || true; adb emu kill || true' EXIT
 sdkmanager --include_obsolete 'emulator' 'platform-tools' 'system-images;android-19;default;x86'
 export ANDROID_AVD_HOME="$fixture/avd"
 mkdir -p "$ANDROID_AVD_HOME"

@@ -53,6 +53,42 @@ final class Api {
         return data;
     }
 
+    JSONObject readingProgress(int fileId) throws Exception {
+        try {
+            return object(call("GET", "reading-progress?fileId=" + fileId, null, true, true));
+        } catch (HttpError e) {
+            if (e.code == 404 || e.code == 405) {
+                throw new IOException("Сервер не поддерживает проверку позиции или файл недоступен (HTTP "
+                        + e.code + "). Запись отключена. Проверь версию BookOrbit.", e);
+            }
+            throw e;
+        }
+    }
+
+    JSONObject sendPosition(ProgressSync plan) throws Exception {
+        // Never replay a write after a refresh, redirect or ambiguous network failure.
+        return object(call("PUT", "reading-progress", plan.body(), true, false));
+    }
+
+    void verifyCached(int fileId, File cached) throws Exception {
+        byte[] local;
+        try (InputStream input = new FileInputStream(cached)) {
+            local = digest(input);
+        }
+        byte[] remote = call("GET", "books/files/" + fileId + "/serve", null, true, true,
+                (in, length) -> digest(in));
+        if (!Arrays.equals(local, remote)) throw new IOException(
+                "Файл на сервере отличается от скачанного. Позиция не отправлена.");
+    }
+
+    private static byte[] digest(InputStream in) throws Exception {
+        java.security.MessageDigest hash = java.security.MessageDigest.getInstance("SHA-256");
+        byte[] block = new byte[8192];
+        LimitedInput source = new LimitedInput(in, BOOK_LIMIT);
+        for (int n; (n = source.read(block)) >= 0; ) hash.update(block, 0, n);
+        return hash.digest();
+    }
+
     void download(int id, File target) throws Exception {
         call("GET", "books/files/" + id + "/download", null, true, true, (in, length) -> {
             try (FileOutputStream out = new FileOutputStream(target)) {

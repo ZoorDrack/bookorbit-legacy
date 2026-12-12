@@ -72,7 +72,7 @@ final class Fb2 {
                 }
                 if ("empty-line".equals(tag)) text.append('\n');
                 String prefix = p.getPrefix();
-                positions.startTag(depth, tag, text.length(), prefix != null && !prefix.isEmpty());
+                positions.startTag(depth, tag, text.length(), prefix != null && !prefix.isEmpty(), p.getAttributeValue("", "id"));
             } else if (event == XmlPullParser.TEXT || event == XmlPullParser.CDSECT
                     || event == XmlPullParser.ENTITY_REF) {
                 if (body >= 0 && (paragraph >= 0 || title >= 0)) {
@@ -80,7 +80,7 @@ final class Fb2 {
                     if (raw == null) throw new IOException("Неизвестная XML-сущность в FB2");
                     if (raw.length() > LIMIT) throw tooLarge();
                     String value = SPACE.matcher(raw).replaceAll(" ");
-                    if (!value.equals(raw)) positions.normalizedText();
+                    if (event == XmlPullParser.CDSECT || !value.equals(raw)) positions.normalizedText();
                     if (value.length() > LIMIT - text.length()) throw tooLarge();
                     text.append(value);
                     if (!hasText && !value.trim().isEmpty()) hasText = true;

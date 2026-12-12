@@ -73,6 +73,20 @@ public class LegacyTest {
         }
     }
 
+    @Test public void nestedPointRoundTripsAndChecksIdAssertions() throws Exception {
+        Fb2 b = parse("<FictionBook><body><title><p>Book</p></title><section id='a'><section>"
+                + "<title><p>Глава</p></title><p id='p1'>😀XYZ</p><p>А  Б</p><p>до<emphasis>В</emphasis></p>"
+                + "<unknown/><p>lost</p></section></section></body></FictionBook>");
+        int at = b.text.indexOf("X");
+        String cfi = "epubcfi(/6/4!/4/2/2/4/1:2)";
+        assertEquals(cfi, b.positions.encode(at, b.text));
+        assertEquals(at, b.positions.resolve("epubcfi(/6/4!/4/2[a]/2/4[p1]/1:2)", b.text));
+        assertEquals(-1, b.positions.resolve("epubcfi(/6/4!/4/2[b]/2/4/1:2)", b.text));
+        assertEquals("epubcfi(/6/4!/4/2/2/2/2/1:0)", b.positions.encode(b.text.indexOf("Глава"), b.text));
+        for (int bad : new int[]{at-1, -1, b.text.length(), b.text.indexOf("А"), b.text.indexOf("до"), b.text.indexOf("lost")})
+            assertNull(b.positions.encode(bad, b.text));
+    }
+
     @Test public void rejectsWrongOrEmptyBooks() {
         for (String xml : new String[]{"<html/>", "<FictionBook><body/></FictionBook>",
                 "<!DOCTYPE FictionBook><FictionBook><body><p>bad</p></body></FictionBook>",

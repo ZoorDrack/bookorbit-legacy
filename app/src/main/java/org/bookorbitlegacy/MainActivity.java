@@ -204,14 +204,14 @@ public final class MainActivity extends Activity {
         indicator = null;
         syncLabel = null;
         reset("home");
-        heading("BookOrbit Legacy 0.0.5");
+        heading("BookOrbit Legacy 0.0.6");
         info(api == null ? "Сервер не подключён. Скачанные книги доступны без сети." : "Подключено: " + api.base);
         addButton(api == null ? "Подключиться к BookOrbit" : "Библиотеки", () -> {
             if (api == null) loginScreen(); else libraries();
         });
         addButton("Скачанные книги", this::offline);
         if (api != null) addButton("Другое подключение", this::loginScreen);
-        info("FB2 · Место чтения сохраняется на планшете. Позиция с сервера доступна только для чтения.");
+        info("FB2 · Место чтения сохраняется на планшете. Отправка на сервер вручную, только вперёд и с подтверждением.");
     }
 
     private EditText field(String hint, String value, boolean password) {
@@ -588,7 +588,8 @@ public final class MainActivity extends Activity {
         });
         LinearLayout sync = row();
         rowButton(sync, "↓ С сервера", this::pull);
-        syncLabel = label(api == null ? "Офлайн · войди для синхронизации" : "CFI или процент · без записи на сервер", 12);
+        if (api != null) rowButton(sync, "↑ На сервер", this::push);
+        syncLabel = label(api == null ? "Офлайн · войди для синхронизации" : "Отправка вручную · только вперёд по CFI", 12);
         syncLabel.setTextColor(night ? 0xffdddddd : 0xff302a24);
         root.addView(syncLabel);
         renderAt(offset);
@@ -673,6 +674,34 @@ public final class MainActivity extends Activity {
         String[] titles = new String[book.chapters.size()];
         for (int i = 0; i < titles.length; i++) titles[i] = book.chapters.get(i).title;
         new AlertDialog.Builder(this).setTitle("Оглавление").setItems(titles, (d,i) -> renderAt(book.chapters.get(i).offset)).setNegativeButton("Закрыть", null).show();
+    }
+
+    private void push() {
+        if (api == null || restoring || current == null) return;
+        saveLocal();
+        final Record record = current;
+        final Api client = api;
+        final Fb2 opened = book;
+        final int at = offset;
+        async("Проверка позиции и файла…", () -> ProgressSync.prepare(client, record.fileId,
+                opened, at, record.onlineOnly ? null : file(record.fileId)), plan -> {
+            new AlertDialog.Builder(this).setTitle("Отправить место на сервер?")
+                    .setMessage(plan.description())
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Отправить", (d, w) -> {
+                        if (current != record || api != client || offset != at || book != opened) {
+                            message("Место на планшете изменилось. Сравни позиции заново.");
+                            return;
+                        }
+                        async("Проверка и сохранение…", () -> {
+                            plan.confirm();
+                            return String.format(Locale.US, "Сервер подтвердил %.2f%% · по CFI", plan.percentage);
+                        }, status -> {
+                            syncLabel.setText(status);
+                            message(status);
+                        });
+                    }).show();
+        });
     }
 
     private void pull() {

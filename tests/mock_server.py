@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Disposable development server, not a BookOrbit implementation. Local test data only."""
 import argparse
+from datetime import datetime, timezone, timedelta
+from threading import Lock
 import json
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,6 +12,37 @@ PROGRESS = {'percentage': 20, 'cfi': 'epubcfi(/6/4!/4/2/4/1:0)', 'pageNumber': N
 FILE = {'id': 42, 'format': 'fb2', 'role': 'primary', 'filename': 'test-book.fb2'}
 CARD = {'id': 7, 'title': 'Тест синхронизации Legacy', 'authors': ['Тест Legacy'], 'files': [FILE]}
 PREFIX = '/api/v1/'
+
+class DemoProgress:
+    """One disposable user and file. No persistence or connection to a real server."""
+    def __init__(self):
+        self.lock = Lock()
+        self.stamp = '2025-01-01T00:00:00.000Z'
+        self.percent = PROGRESS['percentage']
+        self.cfi = PROGRESS['cfi']
+
+    def entry(self):
+        return dict(fileId=42, percentage=self.percent, updatedAt=self.stamp,
+                    text=dict(cfi=self.cfi, page=None, updatedAt=self.stamp),
+                    narration=dict(seconds=None, fragment=None, sectionIndex=None, percentage=None, updatedAt=None),
+                    kobo=dict(source=None, type=None, value=None, contentPercent=None), koreader=None)
+
+    def save(self, body):
+        write, = body['writes']
+        if (set(write) != {'fileId', 'kind', 'percentage', 'text', 'editedAt'} or
+                write['fileId'] != 42 or write['kind'] != 'text' or set(write['text']) != {'cfi'} or
+                not write['text']['cfi'].startswith('epubcfi(') or not 0 < write['percentage'] <= 100):
+            raise ValueError()
+        status = 'superseded'
+        if write['editedAt'] >= self.stamp:
+            stamp = datetime.fromisoformat(self.stamp.replace('Z', '+00:00'))
+            now = max(datetime.now(timezone.utc), stamp + timedelta(milliseconds=1))
+            self.stamp = now.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+            self.percent = write['percentage']
+            self.cfi = write['text']['cfi']
+            status = 'saved'
+        return dict(results=[dict(fileId=42, status=status, progress=self.entry())])
+
 
 class Handler(BaseHTTPRequestHandler):
     def respond(self, obj, code=200):
@@ -22,7 +55,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def route(self):
         path = self.path.removeprefix(PREFIX)
-        if self.command == 'POST':
+        if self.command in ('POST', 'PUT'):
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))) or b'{}')
             except (ValueError, json.JSONDecodeError):
@@ -52,22 +85,40 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(BOOK)
             return
+        demo = getattr(self.server, 'demo', None)
+        if demo and path == 'reading-progress?fileId=42' and self.command == 'GET':
+            with demo.lock:
+                return self.respond(dict(items=[demo.entry()]))
+        if demo and path == 'reading-progress' and self.command == 'PUT':
+            with demo.lock:
+                try:
+                    return self.respond(demo.save(body))
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    return self.respond({'message': 'Invalid write'}, 400)
         if path == 'books/files/42/progress':
             if self.command != 'GET':
                 return self.respond({'message': 'Progress is read-only'}, 405)
+            if demo:
+                with demo.lock:
+                    return self.respond(dict(percentage=demo.percent, cfi=demo.cfi, updatedAt=demo.stamp,
+                                             pageNumber=None, textUpdatedAt=demo.stamp))
             return self.respond(PROGRESS)
         return self.respond({'message': 'Not found'}, 404)
 
     do_GET = route
     do_POST = route
+    do_PUT = route
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8097)
     parser.add_argument('--read-only', action='store_true', help='Deny downloads but allow inline reading')
+    parser.add_argument('--sync', action='store_true', help='Enable in-memory reading-progress for demo file 42')
     args = parser.parse_args()
     print(f'Mock: http://{args.host}:{args.port} (demo/demo, no real data)', flush=True)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.read_only = args.read_only
+    if args.sync:
+        server.demo = DemoProgress()
     server.serve_forever()

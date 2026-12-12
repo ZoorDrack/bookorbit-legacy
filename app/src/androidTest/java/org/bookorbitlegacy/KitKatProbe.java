@@ -52,6 +52,26 @@ public final class KitKatProbe extends Instrumentation {
         }
     }
 
+    private void checkProgress() throws Exception {
+        Api demo = new Api("http://10.0.2.2:18097");
+        demo.login("demo", "demo");
+        java.io.File file = new java.io.File(getTargetContext().getCacheDir(), "probe.fb2");
+        Fb2 book = demo.openFb2(42, file, android.util.Xml.newPullParser()).book;
+        int offset = book.text.indexOf("Глава 4, абзац 01") + 5;
+        if (offset < 5) throw new AssertionError("Missing test paragraph");
+        ProgressSync plan = ProgressSync.prepare(demo, 42, book, offset, file);
+        plan.confirm();
+        String cfi = demo.progress(42).getString("cfi");
+        if (!"epubcfi(/6/8!/4/2/4/1:5)".equals(cfi) || book.positions.resolve(cfi, book.text) != offset)
+            throw new AssertionError("CFI read-back failed");
+        try {
+            ProgressSync.prepare(demo, 42, book, book.text.indexOf("Глава 3, абзац 01"), file);
+            throw new AssertionError("Accepted a backwards move");
+        } catch (java.io.IOException expected) {
+            if (!expected.getMessage().contains("впереди")) throw expected;
+        }
+    }
+
     @Override public void onStart() {
         Bundle report = new Bundle();
         try {
@@ -70,7 +90,8 @@ public final class KitKatProbe extends Instrumentation {
             } catch (SSLException expected) {
                 if (!LegacyTrust.describe(expected).startsWith("TLS-CERT")) throw expected;
             }
-            report.putString("result", "KITKAT_TLS_OK " + cipher + " SNI verified, untrusted CA rejected");
+            checkProgress();
+            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK " + cipher + " SNI verified, untrusted CA rejected");
             finish(-1, report);
         } catch (Throwable ex) {
             report.putString("failure", android.util.Log.getStackTraceString(ex));

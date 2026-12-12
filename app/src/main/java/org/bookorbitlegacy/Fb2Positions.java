@@ -1,36 +1,54 @@
 package org.bookorbitlegacy;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Only unambiguous point CFIs for plain direct paragraphs in the first FB2 body. */
+/** Foliate FB2 point paths. One node per container or plain paragraph, no per-character map. */
 final class Fb2Positions {
-    private static final Pattern POINT = Pattern.compile(
-            "epubcfi\\(/6/([0-9]{1,8})!/4/2/([0-9]{1,8})/1:([0-9]{1,8})\\)");
-    // Four ints per entry. Stop indexing at 512 KiB, but continue reading.
-    private int[] entries = new int[256];
+    private static final Pattern POINT = Pattern.compile("epubcfi\\(/6/([0-9]{1,8})!/4(/.+)/1:([0-9]{1,8})\\)");
+    private static final Pattern STEP = Pattern.compile("/([0-9]{1,8})(?:\\[([\\w.:-]{1,64})\\])?");
+    // Parent index, even child step (spine step for roots), start and end in UTF-16.
+    private int[] nodes = new int[256];
     private int used;
-    private int spine, child, start;
-    private boolean section, candidate, validBody = true;
+    private final int[] parent = new int[129], count = new int[129];
+    private final boolean[] title = new boolean[129];
+    private final HashMap<Integer,String> ids = new HashMap<>();
+    private boolean validBody = true;
+    private int candidate = -1, candidateDepth;
 
-    void startTag(int depth, String tag, int offset, boolean prefixed) {
-        if (depth == 3) {
-            // Foliate creates one XHTML document per converted body child.
-            validBody &= !prefixed && ("section".equals(tag) || "title".equals(tag)
+    void startTag(int d, String tag, int offset, boolean prefixed, String id) {
+        candidate = parent[d] = -1;
+        count[d] = 0;
+        title[d] = "title".equals(tag);
+        int step = count[d-1] += 2;
+        if (d == 3) {
+            validBody &= !prefixed && ("section".equals(tag) || title[d]
                     || "image".equals(tag) || "epigraph".equals(tag));
-            section = validBody && "section".equals(tag);
-            spine += 2;
-            child = 0;
-        } else if (depth == 4) {
-            // Unknown tags can be dropped during conversion, shifting later paths.
-            section &= !prefixed && knownChild(tag);
-            child += 2;
-            candidate = section && "p".equals(tag);
-            start = offset;
-        } else if (depth > 4) {
-            candidate = false;
+            if (!validBody || "image".equals(tag)) return;
+        } else {
+            if (parent[d-1] < 0) return;
+            boolean known = title[d-1] ? "p".equals(tag) || "empty-line".equals(tag) : knownChild(tag);
+            if (prefixed || !known) {
+                parent[d-1] = -1; // Dropped elements can shift subsequent siblings.
+                return;
+            }
         }
+        boolean paragraph = "p".equals(tag);
+        if (!paragraph && !title[d] && !"section".equals(tag) && !"epigraph".equals(tag)) return;
+        if (used == 131072) return;
+        if (used == nodes.length) nodes = Arrays.copyOf(nodes, used * 2);
+        int node = used;
+        nodes[used++] = d == 3 ? -1 : parent[d-1];
+        nodes[used++] = step;
+        nodes[used++] = offset;
+        nodes[used++] = -1;
+        if (id != null && id.length() <= 64 && ids.size() < 1024) ids.put(node, id);
+        if (paragraph) {
+            candidate = node;
+            candidateDepth = d;
+        } else parent[d] = node;
     }
 
     private static boolean knownChild(String tag) {
@@ -45,33 +63,56 @@ final class Fb2Positions {
     }
 
     void normalizedText() {
-        candidate = false;
+        candidate = -1;
     }
 
     void endTag(int depth, int end) {
-        if (depth != 4 || !candidate || end <= start || used == 131072) return;
-        if (used == entries.length) entries = Arrays.copyOf(entries, used * 2);
-        entries[used++] = spine;
-        entries[used++] = child;
-        entries[used++] = start;
-        entries[used++] = end;
+        if (candidate < 0 || depth != candidateDepth) return;
+        if (end > nodes[candidate+2]) nodes[candidate+3] = end;
+        candidate = -1;
+    }
+
+    String encode(int at, String text) {
+        if (at < 0 || at >= text.length() || isLowSurrogate(text.charAt(at))) return null;
+        for (int i = 0; i < used; i += 4) {
+            if (nodes[i+2] > at) break;
+            if (nodes[i+3] < at) continue;
+            StringBuilder path = new StringBuilder();
+            int root = i;
+            while (nodes[root] >= 0) {
+                path.insert(0, "/" + nodes[root+1]);
+                root = nodes[root];
+            }
+            String cfi = "epubcfi(/6/" + nodes[root+1] + "!/4/2" + path + "/1:" + (at-nodes[i+2]) + ")";
+            return resolve(cfi, text) == at ? cfi : null;
+        }
+        return null;
     }
 
     int resolve(String cfi, String text) {
-        if (cfi == null || cfi.length() > 96) return -1;
-        Matcher match = POINT.matcher(cfi);
-        if (!match.matches()) return -1;
-        int targetSpine = Integer.parseInt(match.group(1));
-        int targetChild = Integer.parseInt(match.group(2));
-        int within = Integer.parseInt(match.group(3));
-        for (int i = 0; i < used; i += 4) {
-            if (entries[i] != targetSpine || entries[i+1] != targetChild) continue;
-            int at = entries[i+2] + within;
-            if (at > entries[i+3] || at > text.length()) return -1;
-            if (at < text.length() && isLowSurrogate(text.charAt(at))) return -1;
-            return at;
+        if (cfi == null || cfi.length() > 2000) return -1;
+        Matcher point = POINT.matcher(cfi);
+        if (!point.matches()) return -1;
+        int spine = Integer.parseInt(point.group(1));
+        String path = point.group(2);
+        Matcher step = STEP.matcher(path);
+        int node = -1, cursor = 0;
+        while (cursor < path.length()) {
+            if (!step.find(cursor) || step.start() != cursor) return -1;
+            int index = Integer.parseInt(step.group(1));
+            if (cursor == 0 && index != 2) return -1;
+            int target = cursor == 0 ? spine : index;
+            int i = node < 0 ? 0 : node + 4;
+            while (i < used && (nodes[i] != node || nodes[i+1] != target)) i += 4;
+            if (i == used || (step.group(2) != null && !step.group(2).equals(ids.get(i)))) return -1;
+            node = i;
+            cursor = step.end();
         }
-        return -1;
+        if (node < 0) return -1;
+        int at = nodes[node+2] + Integer.parseInt(point.group(3));
+        if (at > nodes[node+3] || at > text.length()) return -1;
+        if (at < text.length() && isLowSurrogate(text.charAt(at))) return -1;
+        return at;
     }
 
     static boolean isLowSurrogate(char c) {
