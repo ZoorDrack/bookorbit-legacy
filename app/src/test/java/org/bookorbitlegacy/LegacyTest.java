@@ -1,11 +1,8 @@
 package org.bookorbitlegacy;
 
-import com.sun.net.httpserver.HttpServer;
+import okhttp3.mockwebserver.*;
 import java.io.*;
-import java.net.InetSocketAddress;
 import java.nio.file.Files;
-import java.util.ArrayList;
-import java.util.List;
 import org.junit.Test;
 import org.kxml2.io.KXmlParser;
 import static org.junit.Assert.*;
@@ -56,39 +53,22 @@ public class LegacyTest {
     }
 
     @Test public void sessionRefreshCatalogDownloadAndReadOnlyProgress() throws Exception {
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        List<String> requests = new ArrayList<>();
-        server.createContext("/api/v1/", exchange -> {
-            String route = exchange.getRequestMethod()+" "+exchange.getRequestURI().getPath().substring(8);
-            requests.add(route);
-            String bearer = exchange.getRequestHeaders().getFirst("Authorization");
-            String body = Api.string(Api.read(exchange.getRequestBody(), 4096));
-            int code = 200;
-            String answer = "{}";
-            if ("POST auth/login".equals(route) && body.contains("\"username\":\"demo\"")) {
-                exchange.getResponseHeaders().add("Set-Cookie", "refresh_token=demo; Path=/api/v1/auth; HttpOnly");
-                answer = "{\"accessToken\":\"expired\",\"user\":{\"id\":11}}";
-            } else if ("POST auth/refresh".equals(route)
-                    && String.valueOf(exchange.getRequestHeaders().getFirst("Cookie")).contains("refresh_token=demo")) {
-                answer = "{\"accessToken\":\"new\"}";
-            } else if (!"Bearer new".equals(bearer)) code = 401;
-            else if ("GET libraries".equals(route)) answer = "[{\"id\":1}]";
-            else if ("POST libraries/1/books".equals(route) && body.contains("\"page\":0")
-                    && body.contains("\"size\":50")) answer = "{\"items\":[{\"id\":7}]}";
-            else if ("GET books/7".equals(route)) answer = "{\"files\":[{\"id\":42}]}";
-            else if ("GET books/files/42/download".equals(route)) answer = "текст";
-            else if ("GET books/files/42/progress".equals(route)) answer = "{\"percentage\":7.25}";
-            else if ("GET books/files/43/progress".equals(route)) answer = "{\"percentage\":0,\"cfi\":null}";
-            else if ("GET books/files/44/progress".equals(route)) answer = "{\"percentage\":110}";
-            else code = 405;
-            byte[] data = answer.getBytes("UTF-8");
-            exchange.sendResponseHeaders(code, data.length);
-            try (OutputStream out = exchange.getResponseBody()) { out.write(data); }
-        });
+        MockWebServer server = new MockWebServer();
+        server.enqueue(new MockResponse().addHeader("Set-Cookie", "refresh_token=demo; Path=/api/v1/auth; HttpOnly")
+                .setBody("{\"accessToken\":\"expired\",\"user\":{\"id\":11}}"));
+        server.enqueue(new MockResponse().setResponseCode(401));
+        server.enqueue(new MockResponse().setBody("{\"accessToken\":\"new\"}"));
+        server.enqueue(new MockResponse().setBody("[{\"id\":1}]"));
+        server.enqueue(new MockResponse().setBody("{\"items\":[{\"id\":7}]}"));
+        server.enqueue(new MockResponse().setBody("{\"files\":[{\"id\":42}]}"));
+        server.enqueue(new MockResponse().setBody("текст"));
+        server.enqueue(new MockResponse().setBody("{\"percentage\":7.25}"));
+        server.enqueue(new MockResponse().setBody("{\"percentage\":0,\"cfi\":null}"));
+        server.enqueue(new MockResponse().setBody("{\"percentage\":110}"));
         server.start();
         File file = File.createTempFile("legacy", ".fb2");
         try {
-            Api api = new Api("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1/");
+            Api api = new Api(server.url("/api/v1/").toString());
             api.login("demo", "demo");
             assertEquals(11, api.userId);
             assertEquals(1, api.libraries().getJSONObject(0).getInt("id"));
@@ -99,10 +79,23 @@ public class LegacyTest {
             assertEquals(7.25, api.progress(42).getDouble("percentage"), 0.0001);
             assertNull(api.progress(43));
             assertThrows(IOException.class, () -> api.progress(44));
-            assertEquals(10, requests.size());
-            for (String route : requests) if (route.endsWith("/progress")) assertTrue(route.startsWith("GET "));
+            String[] routes = {"POST auth/login", "GET libraries", "POST auth/refresh", "GET libraries",
+                    "POST libraries/1/books", "GET books/7", "GET books/files/42/download",
+                    "GET books/files/42/progress", "GET books/files/43/progress", "GET books/files/44/progress"};
+            assertEquals(routes.length, server.getRequestCount());
+            for (int i = 0; i < routes.length; i++) {
+                RecordedRequest req = server.takeRequest();
+                assertEquals(routes[i].replace(" ", " /api/v1/"), req.getMethod()+" "+req.getPath());
+                if (i == 0) assertTrue(req.getBody().readUtf8().contains("\"username\":\"demo\""));
+                if (i == 2) assertTrue(req.getHeader("Cookie").contains("refresh_token=demo"));
+                if (i >= 3) assertEquals("Bearer new", req.getHeader("Authorization"));
+                if (i == 4) {
+                    String query = req.getBody().readUtf8();
+                    assertTrue(query.contains("\"page\":0") && query.contains("\"size\":50"));
+                }
+            }
         } finally {
-            server.stop(0);
+            server.shutdown();
             file.delete();
         }
     }

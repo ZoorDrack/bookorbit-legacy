@@ -38,7 +38,9 @@ final class Fb2 {
 
     static Fb2 parse(InputStream in, XmlPullParser p) throws Exception {
         p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true);
-        p.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false);
+        if (p.getFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL)) {
+            p.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false);
+        }
         p.setInput(in, null);
         StringBuilder text = new StringBuilder();
         List<Chapter> chapters = new ArrayList<>();
