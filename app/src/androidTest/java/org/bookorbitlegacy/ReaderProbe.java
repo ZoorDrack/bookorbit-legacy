@@ -211,7 +211,7 @@ final class ReaderProbe {
             if (!last && before<plain.getWidth()-5 && Math.abs(right[i]-plain.getWidth())<=3) stretched++;
         }
         report.putString("alignment","PROSE_METRICS aligned="+stretched+" lines="+lines+" paragraphs="+paragraphs);
-        if (paragraphs<2 || stretched<lines/3)
+        if (paragraphs<2 || stretched<lines/2)
             throw new AssertionError("Aligned only "+stretched+" of "+lines+" right="+java.util.Arrays.toString(right));
         style.justify=true;
         target.pages(false,false);
@@ -299,8 +299,10 @@ final class ReaderProbe {
         int height=layout.getLineBottom(line)-layout.getLineTop(line);
         android.text.style.RelativeSizeSpan[] sizes=value.getSpans(at,at+1,android.text.style.RelativeSizeSpan.class);
         if (sizes.length==0 || sizes[0].getSizeChange()<1.3f || Math.abs(center-layout.getWidth()*.5f)>3
-                || height<2*tv.getTextSize() || value.getSpans(at,at+1,android.text.style.LeadingMarginSpan.class).length!=0)
+                || height<2*tv.getTextSize())
             throw new AssertionError("Title layout center="+center+" width="+layout.getWidth()+" height="+height);
+        for (android.text.style.LeadingMarginSpan margin:value.getSpans(at,at+1,android.text.style.LeadingMarginSpan.class))
+            if (margin.getLeadingMargin(true)!=0) throw new AssertionError("Title indented");
         int base=layout.getLineBaseline(line);
         if (base-layout.getLineTop(line)<tv.getTextSize()*1.5f || layout.getLineBottom(line)-base<tv.getTextSize()*.7f)
             throw new AssertionError("Title missing vertical space");

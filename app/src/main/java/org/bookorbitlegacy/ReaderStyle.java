@@ -72,7 +72,24 @@ final class ReaderStyle {
         }
         SpannableString styled = new SpannableString(slice);
         styled.setSpan(new LeadingMarginSpan.Standard(indentPx, 0), start, slice.length(), Spanned.SPAN_PARAGRAPH);
+        limitIndent(styled);
         return styled;
+    }
+
+    // KitKat StaticLayout starts its per-paragraph countdown at mLineCount+1,
+    // yet Layout draws the first-line inset only once per paragraph. A zero-width
+    // span rooted at offset zero resets that countdown to 1 without shifting text.
+    static void limitIndent(SpannableString text) {
+        if (android.os.Build.VERSION.SDK_INT==19 && text.length()>0)
+            text.setSpan(new FirstLineLimit(),0,text.length(),Spanned.SPAN_PARAGRAPH);
+    }
+
+    private static final class FirstLineLimit implements LeadingMarginSpan.LeadingMarginSpan2 {
+        @Override public int getLeadingMarginLineCount() { return 1; }
+        @Override public int getLeadingMargin(boolean first) { return 0; }
+        @Override public void drawLeadingMargin(android.graphics.Canvas canvas, android.graphics.Paint paint,
+                int x,int dir,int top,int baseline,int bottom,CharSequence text,int start,int end,
+                boolean first,android.text.Layout layout) { }
     }
 
     static int limitLight(int value) { return Math.max(5, Math.min(100, value)); }

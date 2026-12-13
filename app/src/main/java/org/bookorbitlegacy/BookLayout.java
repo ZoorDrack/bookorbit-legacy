@@ -104,6 +104,7 @@ final class BookLayout {
                 p=next+1;
             }
             if (start>=0) indent(styled,start,slice.length());
+            ReaderStyle.limitIndent(styled);
         }
         return styled;
     }
