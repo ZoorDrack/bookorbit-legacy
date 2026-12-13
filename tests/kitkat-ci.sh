@@ -41,5 +41,6 @@ done
 adb shell getprop ro.build.version.release
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell input keyevent 82
 timeout 90 adb shell am instrument -w org.bookorbitlegacy.test/org.bookorbitlegacy.KitKatProbe | tee "$fixture/report"
 grep -q KITKAT_TLS_OK "$fixture/report" || { adb logcat -d -s AndroidRuntime:E; exit 1; }

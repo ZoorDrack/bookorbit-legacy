@@ -91,7 +91,8 @@ public final class KitKatProbe extends Instrumentation {
                 if (!LegacyTrust.describe(expected).startsWith("TLS-CERT")) throw expected;
             }
             checkProgress();
-            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK " + cipher + " SNI verified, untrusted CA rejected");
+            new ReaderProbe(this).check(new java.io.File(getTargetContext().getCacheDir(), "probe.fb2"));
+            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK KITKAT_READER_OK " + cipher + " SNI verified, untrusted CA rejected");
             finish(-1, report);
         } catch (Throwable ex) {
             report.putString("failure", android.util.Log.getStackTraceString(ex));

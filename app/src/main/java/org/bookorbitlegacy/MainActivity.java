@@ -34,12 +34,13 @@ public final class MainActivity extends Activity {
     private Fb2 book;
     private ScrollView scroll;
     private TextView text;
-    private TextView indicator;
-    private TextView syncLabel;
+    private ReaderPane pane;
+    private String readerOrigin;
+    private int returnOffset = -1;
+    private boolean showStatus;
     private int chunkStart;
     private int chunkEnd;
     private int offset;
-    private int chunkIndex;
     private boolean restoring;
     private int renderId;
     private ProgressDialog loading;
@@ -201,10 +202,9 @@ public final class MainActivity extends Activity {
         book = null;
         scroll = null;
         text = null;
-        indicator = null;
-        syncLabel = null;
+        pane = null;
         reset("home");
-        heading("BookOrbit Legacy 0.0.6");
+        heading("BookOrbit Legacy 0.0.7");
         info(api == null ? "Сервер не подключён. Скачанные книги доступны без сети." : "Подключено: " + api.base);
         addButton(api == null ? "Подключиться к BookOrbit" : "Библиотеки", () -> {
             if (api == null) loginScreen(); else libraries();
@@ -442,8 +442,7 @@ public final class MainActivity extends Activity {
         book = null;
         scroll = null;
         text = null;
-        indicator = null;
-        syncLabel = null;
+        pane = null;
         reset("offline");
         heading("Скачанные книги");
         addButton("← Главное меню", this::home);
@@ -509,7 +508,7 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Откуда продолжить?").setMessage(String.format(Locale.US, "Планшет %.2f%%\nСервер %s", percent(o.book, saved), remote.description())).setPositiveButton("Планшет", (d,w) -> openReader(o, saved)).setNegativeButton("Сервер", (d,w) -> openReader(o, remote.offset)).setNeutralButton("Отмена", null).show();
         } else {
             openReader(o, remote.offset);
-            if (remote.offset > 0) syncLabel.setText("С сервера " + remote.description());
+            if (remote.offset > 0) message("С сервера " + remote.description());
         }
     }
 
@@ -523,6 +522,9 @@ public final class MainActivity extends Activity {
     }
 
     private void openReader(Opened o, int at) {
+        readerOrigin = screen;
+        returnOffset = -1;
+        showStatus = prefs.getBoolean("readerStatus", true);
         current = o.record;
         if (current.onlineOnly) message("Книга открыта для чтения. Скачивание недоступно (HTTP 403).");
         book = o.book;
@@ -534,81 +536,171 @@ public final class MainActivity extends Activity {
         return Math.max(0, Math.min(book.text.length(), at));
     }
 
+    private void fullscreen() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && pane != null) fullscreen();
+    }
+
+    @Override public boolean onKeyDown(int code, KeyEvent event) {
+        if (code == KeyEvent.KEYCODE_MENU && pane != null) {
+            if (!busy && event.getRepeatCount() == 0) pane.toggle();
+            return true;
+        }
+        return super.onKeyDown(code, event);
+    }
+
+    private String mode() {
+        return api == null ? "Офлайн" : current.onlineOnly ? "Без скачивания" : "На устройстве";
+    }
+
     private void reader() {
-        reset("reader");
-        root.setBackgroundColor(night ? 0xff171717 : 0xfff6f2e8);
-        LinearLayout top = row();
-        rowButton(top, "←", this::offline);
-        rowButton(top, "Главы", this::toc);
-        rowButton(top, "A−", () -> resize(-2));
-        rowButton(top, "A+", () -> resize(2));
-        rowButton(top, night ? "День" : "Ночь", () -> {
-            saveLocal();
-            night = !night;
-            prefs.edit().putBoolean("night", night).apply();
-            reader();
-        });
-        indicator = label("", 14);
-        indicator.setTextColor(night ? 0xffdddddd : 0xff302a24);
-        root.addView(indicator);
-        scroll = new ScrollView(this);
-        scroll.setFillViewport(false);
-        text = new TextView(this);
-        text.setTextColor(night ? 0xffd8d8d8 : 0xff251f19);
-        text.setTextSize(fontSize);
-        text.setTypeface(android.graphics.Typeface.SERIF);
-        text.setLineSpacing(dp(5), 1.08F);
-        text.setPadding(dp(6), dp(4), dp(6), dp(8));
-        scroll.addView(text, new ScrollView.LayoutParams(-1, -2));
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        final ScrollView source = scroll;
-        scroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
-            if (scroll == source && !restoring && "reader".equals(screen) && scroll != null) {
+        // Keep the originating list and its scroll position, detached while reading.
+        screen = "reader";
+        fullscreen();
+        pane = new ReaderPane(this, current.name, night, fontSize, showStatus, mode(), new ReaderPane.Actions() {
+            @Override public void leave() { closeBook(); }
+            @Override public void contents() { toc(); }
+            @Override public void appearance() { readerSettings(); }
+            @Override public void sync() { comparePositions(); }
+            @Override public void move(int direction) { moveWindow(direction); }
+            @Override public void scrolled(ScrollView source) {
+                if (scroll != source || restoring || pane == null) return;
                 int next = visibleOffset();
                 if (offset != next) {
                     offset = next;
                     updateIndicator();
                 }
             }
-        });
-        LinearLayout nav = row();
-        rowButton(nav, "‹ Назад", () -> {
-            saveLocal();
-            if (chunkIndex > 0) renderAt((chunkIndex - 1) * CHUNK);
-        });
-        rowButton(nav, "Далее ›", () -> {
-            if (chunkEnd < book.text.length()) {
-                renderAt(chunkEnd);
-            } else {
-                offset = book.text.length();
-                updateIndicator();
-                persistOffset();
-                message("Конец книги");
+            @Override public void undo() {
+                if (returnOffset >= 0 && !restoring) {
+                    int target = returnOffset;
+                    returnOffset = -1;
+                    pane.panels(false);
+                    renderAt(target);
+                }
             }
         });
-        LinearLayout sync = row();
-        rowButton(sync, "↓ С сервера", this::pull);
-        if (api != null) rowButton(sync, "↑ На сервер", this::push);
-        syncLabel = label(api == null ? "Офлайн · войди для синхронизации" : "Отправка вручную · только вперёд по CFI", 12);
-        syncLabel.setTextColor(night ? 0xffdddddd : 0xff302a24);
-        root.addView(syncLabel);
+        text = pane.text;
+        scroll = pane.scroll;
+        setContentView(pane);
         renderAt(offset);
+        if (!prefs.getBoolean("readerHint", false)) {
+            message("Коснись центра, чтобы открыть меню. В конце текста проведи вверх ещё раз.");
+            prefs.edit().putBoolean("readerHint", true).apply();
+        }
     }
 
-    private void resize(int delta) {
+    private void closeBook() {
         saveLocal();
-        fontSize = Math.max(14, Math.min(40, fontSize + delta));
-        prefs.edit().putInt("font", fontSize).apply();
-        reader();
+        renderId++;
+        screen = readerOrigin;
+        current = null;
+        book = null;
+        scroll = null;
+        text = null;
+        pane = null;
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        setContentView(root);
+    }
+
+    private AlertDialog.Builder readerDialog() {
+        return new AlertDialog.Builder(this, night ? AlertDialog.THEME_HOLO_DARK : AlertDialog.THEME_HOLO_LIGHT);
+    }
+
+    private void readerSettings() {
+        AlertDialog.Builder builder = readerDialog();
+        Context themed = builder.getContext();
+        LinearLayout form = new LinearLayout(themed);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(16), dp(8), dp(16), 0);
+        LinearLayout sizes = new LinearLayout(themed);
+        Button smaller = new Button(themed);
+        smaller.setText("А−");
+        smaller.setContentDescription("Уменьшить шрифт");
+        Button larger = new Button(themed);
+        larger.setText("А+");
+        larger.setContentDescription("Увеличить шрифт");
+        TextView value = new TextView(themed);
+        value.setTextSize(20);
+        value.setGravity(Gravity.CENTER);
+        sizes.addView(smaller, new LinearLayout.LayoutParams(0, dp(48), 1));
+        sizes.addView(value, new LinearLayout.LayoutParams(0, dp(48), 1));
+        sizes.addView(larger, new LinearLayout.LayoutParams(0, dp(48), 1));
+        form.addView(sizes);
+        final int[] size = {fontSize};
+        Runnable refresh = () -> {
+            value.setText(String.valueOf(size[0]));
+            smaller.setEnabled(size[0] > 14);
+            larger.setEnabled(size[0] < 40);
+        };
+        refresh.run();
+        smaller.setOnClickListener(v -> { size[0] -= 2; refresh.run(); });
+        larger.setOnClickListener(v -> { size[0] += 2; refresh.run(); });
+        CheckBox dark = new CheckBox(themed);
+        dark.setText("Ночная тема");
+        dark.setChecked(night);
+        form.addView(dark, new LinearLayout.LayoutParams(-1, dp(48)));
+        CheckBox status = new CheckBox(themed);
+        status.setText("Строка прогресса");
+        status.setChecked(showStatus);
+        form.addView(status, new LinearLayout.LayoutParams(-1, dp(48)));
+        ScrollView container = new ScrollView(themed);
+        container.addView(form);
+        builder.setTitle("Оформление").setView(container).setNegativeButton("Отмена", null)
+                .setPositiveButton("Применить", (d,w) -> {
+                    fontSize = size[0];
+                    night = dark.isChecked();
+                    showStatus = status.isChecked();
+                    prefs.edit().putInt("font", fontSize).putBoolean("night", night)
+                            .putBoolean("readerStatus", showStatus).apply();
+                    reader();
+                }).show();
+    }
+
+    private void jump(int at) {
+        if (pane == null || restoring) return;
+        pane.panels(false);
+        if (offset == at) return;
+        returnOffset = offset;
+        renderAt(at);
+    }
+
+    private void moveWindow(int direction) {
+        if (restoring || busy) return;
+        if (direction > 0) {
+            if (chunkEnd < book.text.length()) jump(chunkEnd);
+            else {
+                pane.panels(false);
+                scroll.fullScroll(View.FOCUS_DOWN);
+                message("Конец книги");
+            }
+        } else if (chunkStart > 0) {
+            pane.panels(false);
+            returnOffset = offset;
+            renderAt(chunkStart - 1, true);
+        } else {
+            jump(0);
+        }
     }
 
     private void renderAt(int at) {
+        renderAt(at, false);
+    }
+
+    private void renderAt(int at, boolean tail) {
         offset = clamp(at);
         int anchor = Math.min(offset, book.text.length() - 1);
         // Keep the entire surrogate pair in the following block at a split.
         if (anchor + 1 < book.text.length() && (anchor + 1) % CHUNK == 0
                 && Fb2Positions.isLowSurrogate(book.text.charAt(anchor + 1))) anchor++;
-        chunkIndex = anchor / CHUNK;
+        int chunkIndex = anchor / CHUNK;
         chunkStart = chunkIndex * CHUNK;
         chunkEnd = Math.min(book.text.length(), (chunkIndex + 1) * CHUNK);
         if (chunkStart > 0 && Fb2Positions.isLowSurrogate(book.text.charAt(chunkStart))) {
@@ -623,7 +715,7 @@ public final class MainActivity extends Activity {
         final TextView tv = text;
         tv.setText(book.text.substring(chunkStart, chunkEnd));
         updateIndicator();
-        persistOffset();
+        if (!tail) persistOffset();
         // A posted callback can run before the TextView has been measured on KitKat.
         tv.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
@@ -632,12 +724,14 @@ public final class MainActivity extends Activity {
                 if (tv.getLayout() != null) {
                     int within = Math.max(0, Math.min(tv.length(), wanted - chunkStart));
                     int line = tv.getLayout().getLineForOffset(within);
-                    active.scrollTo(0, tv.getLayout().getLineTop(line) + tv.getTotalPaddingTop());
+                    active.scrollTo(0, tail ? tv.getHeight()
+                            : tv.getLayout().getLineTop(line) + tv.getTotalPaddingTop());
                 }
                 active.post(() -> {
                     if (render == renderId && scroll == active) {
                         restoring = false;
-                        offset = wanted;
+                        offset = tail ? visibleOffset() : wanted;
+                        if (tail) persistOffset();
                         updateIndicator();
                     }
                 });
@@ -654,7 +748,7 @@ public final class MainActivity extends Activity {
     }
 
     private void updateIndicator() {
-        if (indicator != null && book != null) indicator.setText((current.onlineOnly ? "Без скачивания · " : "") + String.format(Locale.US, "%.2f%% · блок %d/%d", percent(book, offset), chunkIndex + 1, (book.text.length() + CHUNK - 1) / CHUNK));
+        if (pane != null) pane.update(book, offset, mode(), chunkStart > 0 || offset > 0, returnOffset >= 0);
     }
 
     private void persistOffset() {
@@ -673,7 +767,7 @@ public final class MainActivity extends Activity {
         }
         String[] titles = new String[book.chapters.size()];
         for (int i = 0; i < titles.length; i++) titles[i] = book.chapters.get(i).title;
-        new AlertDialog.Builder(this).setTitle("Оглавление").setItems(titles, (d,i) -> renderAt(book.chapters.get(i).offset)).setNegativeButton("Закрыть", null).show();
+        readerDialog().setTitle("Оглавление").setItems(titles, (d,i) -> jump(book.chapters.get(i).offset)).setNegativeButton("Закрыть", null).show();
     }
 
     private void push() {
@@ -685,7 +779,7 @@ public final class MainActivity extends Activity {
         final int at = offset;
         async("Проверка позиции и файла…", () -> ProgressSync.prepare(client, record.fileId,
                 opened, at, record.onlineOnly ? null : file(record.fileId)), plan -> {
-            new AlertDialog.Builder(this).setTitle("Отправить место на сервер?")
+            readerDialog().setTitle("Отправить место на сервер?")
                     .setMessage(plan.description())
                     .setNegativeButton("Отмена", null)
                     .setPositiveButton("Отправить", (d, w) -> {
@@ -697,37 +791,48 @@ public final class MainActivity extends Activity {
                             plan.confirm();
                             return String.format(Locale.US, "Сервер подтвердил %.2f%% · по CFI", plan.percentage);
                         }, status -> {
-                            syncLabel.setText(status);
+                            pane.panels(false);
                             message(status);
                         });
                     }).show();
         });
     }
 
-    private void pull() {
+    private void comparePositions() {
+        if (restoring) return;
         if (api == null) {
-            message("Сначала войди на сервер");
+            showPositions(null);
             return;
         }
         final int id = current.fileId;
-        async("Получение прогресса…", () -> api.progress(id), (data) -> {
-            if (data == null) {
-                message("На сервере нет позиции");
-                return;
-            }
-            Position remote = new Position(book, data);
-            new AlertDialog.Builder(this).setTitle("Перейти к позиции сервера?").setMessage(remote.description() + "\nИзменится только место на планшете.").setPositiveButton("Перейти", (d,w) -> {
-                renderAt(remote.offset);
-                syncLabel.setText("С сервера " + remote.description());
-            }).setNegativeButton("Отмена", null).show();
-        });
+        async("Сравнение позиций…", () -> api.progress(id), this::showPositions);
+    }
+
+    private void showPositions(JSONObject data) {
+        Position remote = data == null ? null : new Position(book, data);
+        String local = book.positions.encode(offset, book.text) == null ? "нет точного CFI" : "по CFI";
+        String server = api == null ? "Офлайн. Для обмена войди в BookOrbit."
+                : remote == null ? "На сервере нет позиции." : "Сервер · " + remote.description();
+        String summary = String.format(Locale.US, "Планшет · %.2f%% · %s\n\n%s", percent(book, offset), local, server);
+        AlertDialog.Builder dialog = readerDialog().setTitle("Синхронизация")
+                .setMessage(summary).setNegativeButton("Закрыть", null);
+        if (remote != null) dialog.setNeutralButton("↓ С сервера", (d,w) ->
+                readerDialog().setTitle("Перейти к позиции сервера?")
+                        .setMessage(remote.description() + "\nИзменится только место на планшете.")
+                        .setPositiveButton("Перейти", (confirm,button) -> {
+                            jump(remote.offset);
+                            message("С сервера " + remote.description());
+                        }).setNegativeButton("Отмена", null).show());
+        if (api != null) dialog.setPositiveButton("↑ На сервер", (d,w) -> push());
+        dialog.show();
     }
 
     @Override
     public void onBackPressed() {
         if (busy) return;
-        if ("reader".equals(screen)) {
-            offline();
+        if (pane != null) {
+            if (pane.isOpen()) pane.panels(false);
+            else closeBook();
         } else if ("catalog".equals(screen)) {
             libraries();
         } else if (!"home".equals(screen)) {
