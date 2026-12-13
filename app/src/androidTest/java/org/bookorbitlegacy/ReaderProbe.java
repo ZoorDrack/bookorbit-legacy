@@ -135,9 +135,33 @@ final class ReaderProbe {
         target.panels(false);
         layout(target,width,height);
         if (firstLine(target) != before) throw new AssertionError("Closing controls moved the text");
+        if (w==600 && h==960 && font==22 && !night) samplePage(target,style,width,height);
+    }
+
+    private void samplePage(ReaderPane target,ReaderStyle style,int width,int height) {
+        target.pages(true,false);
+        target.scroll.scrollTo(0,0);
+        int start=fixture.text.indexOf("Глава 3, абзац 09");
+        if (start<0) throw new AssertionError("Sample paragraph");
+        int indent=Math.round(style.indent*activity.getResources().getDisplayMetrics().density);
+        TextView tv=target.text;
+        int available=width-tv.getPaddingLeft()-tv.getPaddingRight();
+        BookLayout book=new BookLayout(fixture,null,available,target.scroll.getHeight()-tv.getPaddingTop()
+                -tv.getPaddingBottom(),Math.round(tv.getTextSize()),indent);
+        PageFlow page=new PageFlow(fixture.text,start,tv,width,target.scroll.getHeight(),indent,book);
+        target.display(fixture,page.displayed(),page.start());
+        target.update(fixture,start,"Офлайн",true,true);
+        target.panels(true);
+        layout(target,width,height);
+        capture(report,target,600,"PROSE");
+        SeekBar bar=(SeekBar)find(target,"Переход по книге");
+        report.putString("geometry","PROSE_METRICS width="+available+" indent="+tv.getLayout().getPrimaryHorizontal(0)
+                +" lineEnd="+tv.getLayout().getLineRight(1)+" slider="+bar.getWidth()+"x"+bar.getHeight()
+                +" thumb="+bar.getThumb().getBounds()+" track="+bar.getProgressDrawable().getBounds());
     }
 
     private Fb2 fixture;
+    private android.os.Bundle report;
 
     private void checkMatrix() {
         for (int[] size : new int[][]{{320,480},{480,320},{600,960},{960,600}}) {
@@ -221,7 +245,7 @@ final class ReaderProbe {
         view.draw(canvas);
         // KitKat adbd lacks binary exec-out. Return the synthetic sample in the test report.
         java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
-        if (!image.compress(android.graphics.Bitmap.CompressFormat.JPEG,90,out)) throw new AssertionError("JPEG");
+        if (!image.compress(android.graphics.Bitmap.CompressFormat.JPEG,key.equals("PROSE") ? 81 : 90,out)) throw new AssertionError("JPEG");
         image.recycle();
         String data=android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP);
         StringBuilder preview=new StringBuilder();
@@ -448,7 +472,8 @@ final class ReaderProbe {
         prefs.edit().putInt("theme",ReaderStyle.PAPER).putInt("font",22).putBoolean("volume",false).commit();
     }
 
-    void check(File sample, Fb2 demoBook) throws Exception {
+    void check(File sample, Fb2 demoBook, android.os.Bundle result) throws Exception {
+        report=result;
         fixture = demoBook;
         Context app = test.getTargetContext();
         File dir = new File(app.getFilesDir(), "demo");
