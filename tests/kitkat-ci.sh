@@ -16,7 +16,7 @@ openssl x509 -req -in "$fixture/request.csr" -CA "$assets/probe-ca.pem" -CAkey "
 python3 tests/kitkat_tls.py "$fixture/server.pem" "$fixture/server.key" &
 server_pid=$!
 python3 tests/demo_conflict.py
-python3 tests/mock_server.py --port 18097 --sync --shelves &
+python3 tests/mock_server.py --port 18097 --sync --shelves --expire-login &
 mock_pid=$!
 trap 'kill "$mock_pid" "$server_pid" || true; adb emu kill || true' EXIT
 sdkmanager --include_obsolete 'emulator' 'platform-tools' 'system-images;android-19;default;x86'

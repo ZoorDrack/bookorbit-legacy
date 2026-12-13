@@ -76,12 +76,21 @@ class Handler(BaseHTTPRequestHandler):
         else:
             body = {}
         if path == 'auth/login' and self.command == 'POST':
-            if isinstance(body, dict) and body.get('clientKind') == 'native':
+            native = isinstance(body, dict) and body.get('clientKind') == 'native'
+            if native:
                 body.pop('clientKind')
                 body.pop('deviceLabel', None)
             if body != {'username': 'demo', 'password': 'demo'}:
                 return self.respond({'message': 'Unauthorized'}, 401)
+            if getattr(self.server, 'expire_login', False):
+                if not native:
+                    return self.respond({'message': 'Expected native login'}, 400)
+                return self.respond({'accessToken': 'expired-demo', 'refreshToken': 'a' * 64, 'user': {'id': 1}})
             return self.respond({'accessToken': 'demo-test-token', 'user': {'id': 1, 'username': 'demo'}})
+        if path == 'auth/refresh' and self.command == 'POST' and getattr(self.server, 'expire_login', False):
+            if body != {'refreshToken': 'a' * 64} or self.headers.get('Cookie') or self.headers.get('Authorization'):
+                return self.respond({'message': 'Invalid refresh'}, 401)
+            return self.respond({'accessToken': 'demo-test-token', 'refreshToken': 'b' * 64})
         if self.headers.get('Authorization') != 'Bearer demo-test-token':
             return self.respond({'message': 'Unauthorized'}, 401)
         if getattr(self.server, 'shelves', False):
@@ -157,11 +166,13 @@ if __name__ == '__main__':
     parser.add_argument('--read-only', action='store_true', help='Deny downloads but allow inline reading')
     parser.add_argument('--sync', action='store_true', help='Enable in-memory reading-progress for demo file 42')
     parser.add_argument('--shelves', action='store_true', help='Use synthetic rows for KitKat UI tests')
+    parser.add_argument('--expire-login', action='store_true', help='Require a native refresh after login')
     args = parser.parse_args()
     print(f'Mock: http://{args.host}:{args.port} (demo/demo, no real data)', flush=True)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.read_only = args.read_only
     server.shelves = args.shelves
+    server.expire_login = args.expire_login
     if args.sync:
         server.demo = DemoProgress()
     server.serve_forever()
