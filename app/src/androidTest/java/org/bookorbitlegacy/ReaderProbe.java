@@ -236,12 +236,12 @@ final class ReaderProbe {
             activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         });
         await("restore after rotation", () -> pane.getHeight()>pane.getWidth() && original.contentEquals(pane.text.getText()));
+        test.waitForIdleSync();
         marker("1");
-        await("outside tap", () -> {
-            if (!pane.showingNote()) return false;
-            pointer(pane,10,10,10);
-            return !pane.showingNote();
-        });
+        await("reopened short note", () -> pane.showingNote() && noteText().getHeight()>0);
+        // Android may post the View click to the next UI turn. Send exactly one tap.
+        test.runOnMainSync(() -> pointer(pane,10,10,10));
+        await("outside tap", () -> !pane.showingNote() && !pane.isOpen() && original.contentEquals(pane.text.getText()));
         marker("2");
         await("drag down", () -> {
             View header = find(pane,"Развернуть сноску");
