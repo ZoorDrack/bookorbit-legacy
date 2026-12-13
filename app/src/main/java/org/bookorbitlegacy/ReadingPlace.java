@@ -22,6 +22,17 @@ final class ReadingPlace {
         return (int)(1000L * (at - start) / (end - start));
     }
 
+    static int pageGesture(float x, float dx, float dy, int width, int minimum, boolean tap, boolean mirror) {
+        int direction = 0;
+        if (tap) {
+            if (x < width * .30f) direction = -1;
+            if (x > width * .70f) direction = 1;
+        } else if (Math.abs(dx) >= minimum && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+            direction = dx < 0 ? 1 : -1;
+        }
+        return mirror ? -direction : direction;
+    }
+
     static boolean center(float x, float y, int width, int height) {
         return width > 0 && height > 0 && x >= .30f * width && x <= .70f * width
                 && y >= .20f * height && y <= .80f * height;

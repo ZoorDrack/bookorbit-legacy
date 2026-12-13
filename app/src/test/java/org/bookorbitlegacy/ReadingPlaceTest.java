@@ -34,4 +34,15 @@ public class ReadingPlaceTest {
         assertFalse(ReadingPlace.center(300, 300, 600, 320));
         assertFalse(ReadingPlace.center(0, 0, 0, 0));
     }
+
+    @Test public void tapsSwipesAndMirrorDoNotOverlap() {
+        assertEquals(1, ReadingPlace.pageGesture(301,0,0,320,36,true,false));
+        assertEquals(-1, ReadingPlace.pageGesture(301,0,0,320,36,true,true));
+        assertEquals(0, ReadingPlace.pageGesture(160,0,0,320,36,true,false));
+        assertEquals(-1, ReadingPlace.pageGesture(15,0,0,320,36,true,false));
+        assertEquals(1, ReadingPlace.pageGesture(15,-150,22,320,36,false,false));
+        assertEquals(-1, ReadingPlace.pageGesture(15,-150,22,320,36,false,true));
+        assertEquals(0, ReadingPlace.pageGesture(15,-150,170,320,36,false,false));
+        assertEquals(0, ReadingPlace.pageGesture(15,-32,0,320,36,false,false));
+    }
 }

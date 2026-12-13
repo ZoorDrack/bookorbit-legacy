@@ -70,7 +70,34 @@ public final class KitKatProbe extends Instrumentation {
         } catch (java.io.IOException expected) {
             if (!expected.getMessage().contains("впереди")) throw expected;
         }
+        checkAutomatic(demo,book,file,offset);
         return book;
+    }
+
+    private void checkAutomatic(Api demo, Fb2 book, java.io.File file, int start) throws Exception {
+        ProgressSync.Session session = new ProgressSync.Session(demo,42,book,file);
+        java.util.concurrent.LinkedBlockingQueue<String> results = new java.util.concurrent.LinkedBlockingQueue<>();
+        AutoSender auto = new AutoSender(session,start,(saved,error) ->
+                results.add(error == null && saved ? "saved" : "failed " + error));
+        int page = book.text.indexOf("Глава 5, абзац 01");
+        runOnMainSync(() -> {
+            for (int i=0; i<10; i++) auto.moved(page+i);
+        });
+        if (results.poll(4,java.util.concurrent.TimeUnit.SECONDS) != null)
+            throw new AssertionError("Premature automatic save");
+        String status = results.poll(10,java.util.concurrent.TimeUnit.SECONDS);
+        if (!"saved".equals(status) ||
+                book.positions.resolve(demo.progress(42).getString("cfi"),book.text) != page+9)
+            throw new AssertionError("Expected last page only: " + status);
+        runOnMainSync(() -> {
+            auto.moved(page+12);
+            auto.flush();
+        });
+        status = results.poll(4,java.util.concurrent.TimeUnit.SECONDS);
+        if (!"saved".equals(status) ||
+                book.positions.resolve(demo.progress(42).getString("cfi"),book.text) != page+12)
+            throw new AssertionError("Exit save failed: " + status);
+        runOnMainSync(auto::stop);
     }
 
     @Override public void onStart() {
@@ -93,7 +120,7 @@ public final class KitKatProbe extends Instrumentation {
             }
             Fb2 fixture = checkProgress();
             new ReaderProbe(this).check(new java.io.File(getTargetContext().getCacheDir(), "probe.fb2"), fixture);
-            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK KITKAT_READER_OK LAYOUTS_24_OK " + cipher + " SNI verified, untrusted CA rejected");
+            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK KITKAT_READER_OK LAYOUTS_24_OK PAGES_100_OK AUTO_5S_OK " + cipher + " SNI verified, untrusted CA rejected");
             finish(-1, report);
         } catch (Throwable ex) {
             report.putString("failure", android.util.Log.getStackTraceString(ex));

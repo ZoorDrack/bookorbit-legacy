@@ -145,4 +145,62 @@ public class ProgressSyncTest {
             cached.delete();
         }
     }
+
+    @Test public void sessionChecksCachedBytesOnceAndAdvancesOnlyAfterReadback() throws Exception {
+        File cached = File.createTempFile("session",".fb2");
+        try {
+            java.nio.file.Files.write(cached.toPath(), new byte[]{97});
+            JSONObject original = entry(OLD,FIRST,12);
+            JSONObject saved = entry(NEW,NEXT,50);
+            get(original);
+            server.enqueue(new MockResponse().setBody("a"));
+            get(original);
+            result("saved",saved);
+            get(saved);
+            get(saved);
+            JSONObject later = entry("2026-01-02T03:04:07.001Z","epubcfi(/6/2!/4/2/4/1:2)",75);
+            result("saved",later);
+            get(later);
+            ProgressSync.Session session = new ProgressSync.Session(api,42,book,cached);
+            assertFalse(session.send(new ProgressSync.Ticket(1)));
+            assertTrue(session.send(new ProgressSync.Ticket(4)));
+            assertFalse(session.send(new ProgressSync.Ticket(3)));
+            assertTrue(session.send(new ProgressSync.Ticket(6)));
+            assertEquals(8,server.getRequestCount());
+            for (int i=0; i<8; i++) {
+                RecordedRequest request = server.takeRequest();
+                if (i == 1) assertEquals("/api/v1/books/files/42/serve",request.getPath());
+                if (i == 6) assertTrue(request.getBody().readUtf8().contains(NEW));
+            }
+        } finally { cached.delete(); }
+    }
+
+    @Test public void sessionBlocksRemoteChangeEvenIfStillBehindAndDoesNotRetry() throws Exception {
+        get(entry(OLD,FIRST,12));
+        get(entry(NEW,FIRST,12));
+        ProgressSync.Session session = new ProgressSync.Session(api,42,book,null);
+        assertThrows(IOException.class, () -> session.send(new ProgressSync.Ticket(4)));
+        assertThrows(IOException.class, () -> session.send(new ProgressSync.Ticket(6)));
+        assertEquals(2,server.getRequestCount());
+    }
+
+    @Test public void cancelledAndUnknownLocalPositionsDoNotWrite() throws Exception {
+        get(entry(null,null,0));
+        ProgressSync.Session session = new ProgressSync.Session(api,42,book,null);
+        ProgressSync.Ticket old = new ProgressSync.Ticket(4);
+        old.cancelled = true;
+        assertFalse(session.send(old));
+        assertThrows(IOException.class, () -> session.send(new ProgressSync.Ticket(book.text.length())));
+        assertEquals(1,server.getRequestCount());
+    }
+
+    @Test public void uncertainAutoWriteIsNeverReplayed() throws Exception {
+        get(entry(OLD,FIRST,12));
+        get(entry(OLD,FIRST,12));
+        server.enqueue(new MockResponse().setResponseCode(503));
+        ProgressSync.Session session = new ProgressSync.Session(api,42,book,null);
+        assertThrows(IOException.class, () -> session.send(new ProgressSync.Ticket(4)));
+        assertThrows(IOException.class, () -> session.send(new ProgressSync.Ticket(5)));
+        assertEquals(3,server.getRequestCount());
+    }
 }

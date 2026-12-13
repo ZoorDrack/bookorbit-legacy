@@ -19,6 +19,7 @@ final class ProgressSync {
     private final Remote before;
     final double percentage;
     private boolean consumed;
+    private Remote confirmed;
 
     private ProgressSync(Api api, int fileId, String cfi, double percentage, Remote before) {
         this.api = api;
@@ -61,22 +62,97 @@ final class ProgressSync {
     }
 
     synchronized void confirm() throws Exception {
+        confirm(null);
+    }
+
+    private synchronized void confirm(Ticket ticket) throws Exception {
         if (consumed || api.userId != userId) throw new IOException(CHANGED);
         consumed = true;
         Remote fresh = read(api, fileId);
         if (!before.same(fresh) || api.userId != userId) throw new IOException(CHANGED);
+        if (ticket != null && ticket.cancelled) return;
         try {
             JSONObject result = single(api.sendPosition(this), "results", fileId);
             if ("superseded".equals(result.optString("status"))) throw new Conflict();
             if (!"saved".equals(result.optString("status"))) throw new IOException();
             Remote saved = new Remote(result.getJSONObject("progress"), fileId);
             if (!cfi.equals(saved.cfi) || !saved.same(read(api, fileId))) throw new IOException();
+            confirmed = saved;
         } catch (Conflict conflict) {
             throw conflict;
         } catch (Exception unknown) {
             String code = unknown instanceof Api.HttpError ? " HTTP " + ((Api.HttpError)unknown).code + "." : "";
             throw new IOException("Сохранение не подтверждено." + code
                     + " Проверь «↓ С сервера». Автоповтора нет.", unknown);
+        }
+    }
+
+    static final class Ticket {
+        final int offset;
+        volatile boolean cancelled;
+        Ticket(int offset) { this.offset = offset; }
+    }
+
+    /** The baseline comes from opening the file or explicitly enabling sync. Never silently rebase. */
+    static final class Session {
+        private final Api api;
+        private final int id, user;
+        private final Fb2 book;
+        private final File cached;
+        private Remote base;
+        private boolean verified, stopped;
+
+        Session(Api api, int id, Fb2 book, File cached) throws Exception {
+            this.api = api;
+            this.user = api.userId;
+            this.id = id;
+            this.book = book;
+            this.cached = cached;
+            if (user <= 0 || id <= 0) throw new IOException(INVALID);
+            base = read(api, id);
+            if (base.cfi != null && book.positions.resolve(base.cfi, book.text) < 0)
+                throw new IOException("Неизвестный CFI сервера. Автоотправка приостановлена.");
+        }
+
+        Session(ProgressSync manual, Fb2 book) {
+            api = manual.api;
+            user = manual.userId;
+            id = manual.fileId;
+            this.book = book;
+            cached = null; // manual confirmation already checked the cached file
+            base = manual.confirmed;
+            if (base == null) throw new IllegalStateException();
+        }
+
+        JSONObject position() throws Exception {
+            if (base.cfi == null) return null;
+            return new JSONObject().put("percentage", base.percentage).put("cfi", base.cfi);
+        }
+
+        synchronized boolean send(Ticket ticket) throws Exception {
+            if (stopped || api.userId != user) throw new IOException(CHANGED);
+            try {
+                int at = ticket.offset;
+                if (ticket.cancelled || at <= 0) return false;
+                double percent = 100.0 * at / book.text.length();
+                if (base.cfi != null && (at <= book.positions.resolve(base.cfi, book.text)
+                        || percent < base.percentage)) return false;
+                String point = book.positions.encode(at, book.text);
+                if (point == null) throw new IOException("Нет точного CFI. Автоотправка приостановлена.");
+                if (!verified && cached != null) {
+                    api.verifyCached(id, cached);
+                    verified = true;
+                }
+                if (ticket.cancelled) return false;
+                ProgressSync plan = new ProgressSync(api, id, point, percent, base);
+                plan.confirm(ticket);
+                if (plan.confirmed == null) return false;
+                base = plan.confirmed;
+                return true;
+            } catch (Exception failure) {
+                stopped = true;
+                throw failure;
+            }
         }
     }
 

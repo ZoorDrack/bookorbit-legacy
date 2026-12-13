@@ -28,7 +28,7 @@ final class ReaderPane extends FrameLayout {
     private final TextView chapter, percent, caption, status;
     private final View previous, next, backtrack, progress;
     private final Actions actions;
-    private boolean open;
+    private boolean open, paged, mirror;
     final ScrollView scroll;
     final TextView text;
 
@@ -111,6 +111,17 @@ final class ReaderPane extends FrameLayout {
         addView(bottom, new LayoutParams(-1, -2, Gravity.BOTTOM));
         panels(false);
     }
+
+    void pages(boolean enabled, boolean mirrored) {
+        paged = enabled;
+        mirror = mirrored;
+        text.setIncludeFontPadding(!paged);
+        scroll.setVerticalScrollBarEnabled(!paged);
+        previous.setContentDescription(paged ? "Предыдущая страница" : "К предыдущему фрагменту");
+        next.setContentDescription(paged ? "Следующая страница" : "К следующему фрагменту");
+    }
+
+    void lastPage(boolean last) { enable(next, !last); }
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
@@ -264,6 +275,20 @@ final class ReaderPane extends FrameLayout {
                 single = tap = false;
             }
             if (Math.abs(x-downX) > slop || Math.abs(y-downY) > slop) tap = false;
+            if (paged) {
+                if (action == MotionEvent.ACTION_UP && single) {
+                    boolean click = tap && event.getEventTime() - event.getDownTime() < ViewConfiguration.getLongPressTimeout();
+                    if (open) {
+                        if (click) panels(false);
+                        return true;
+                    }
+                    int direction = ReadingPlace.pageGesture(x, x-downX, y-downY, getWidth(),
+                            Math.max(slop*2, dp(36)), click, mirror);
+                    if (direction != 0) actions.move(direction);
+                    else if (click) performClick();
+                }
+                return true;
+            }
             boolean handled = super.dispatchTouchEvent(event);
             if (action == MotionEvent.ACTION_MOVE && !tap && open) panels(false);
             if (action == MotionEvent.ACTION_UP && single) {

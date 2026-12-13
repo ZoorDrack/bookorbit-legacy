@@ -1,0 +1,116 @@
+package org.bookorbitlegacy;
+
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
+import android.widget.TextView;
+
+/** One page of complete lines. Retain only nearby UTF-16 boundaries, never bitmaps. */
+final class PageFlow {
+    private static final int LIMIT = 9000;
+    private final String source;
+    private final int width, height;
+    private final TextPaint paint;
+    private final float multiplier, extra;
+    private final int[] edges = new int[258];
+    private int first, current, last;
+
+    PageFlow(String source, int anchor, TextView view, int viewportWidth, int viewportHeight) {
+        this.source = source;
+        width = Math.max(1, viewportWidth - view.getPaddingLeft() - view.getPaddingRight());
+        height = Math.max(1, viewportHeight - view.getPaddingTop() - view.getPaddingBottom());
+        paint = new TextPaint(view.getPaint());
+        extra = view.getLineSpacingExtra();
+        multiplier = view.getLineSpacingMultiplier();
+        current = first = 128;
+        last = current + 1;
+        int at = boundary(Math.max(0, Math.min(source.length(), anchor)));
+        if (at == source.length()) at = previous(at);
+        edges[current] = at;
+        edges[last] = next(at);
+    }
+
+    int start() { return edges[current]; }
+    int end() { return edges[current+1]; }
+
+    String displayed() {
+        int stop = end();
+        // A terminal newline already occupies the end of the last measured line.
+        if (stop > start() && source.charAt(stop-1) == '\n') stop--;
+        return source.substring(start(), stop);
+    }
+
+    boolean turn(int direction) {
+        if (direction > 0) {
+            if (end() >= source.length()) return false;
+            if (current + 1 == last) {
+                if (last == edges.length-1) {
+                    System.arraycopy(edges, 1, edges, 0, last);
+                    first = Math.max(0, first - 1);
+                    current--;
+                    last--;
+                }
+                edges[last+1] = next(end());
+                last++;
+            }
+            current++;
+        } else {
+            if (start() == 0) return false;
+            if (current == first) {
+                if (first == 0) {
+                    System.arraycopy(edges, 0, edges, 1, edges.length-1);
+                    last = Math.min(edges.length-1, last + 1);
+                    current++;
+                    first++;
+                }
+                edges[first-1] = previous(start());
+                first--;
+            }
+            current--;
+        }
+        return true;
+    }
+
+    private int boundary(int at) {
+        return at > 0 && at < source.length() && Fb2Positions.isLowSurrogate(source.charAt(at)) ? at-1 : at;
+    }
+
+    private Layout measure(int from, int to) {
+        return new StaticLayout(source.substring(from, to), paint, width,
+                Layout.Alignment.ALIGN_NORMAL, multiplier, extra, false);
+    }
+
+    private int next(int from) {
+        int size = 1024;
+        while (true) {
+            int to = boundary(Math.min(source.length(), from + size));
+            Layout layout = measure(from, to);
+            int lines = layout.getLineCount();
+            int fit = 0;
+            while (fit < lines && layout.getLineBottom(fit) <= height) fit++;
+            if (fit < lines || to == source.length() || size == LIMIT) {
+                // Don't use a partial last line at the look-ahead limit.
+                if (fit == lines && to < source.length() && fit > 1) fit--;
+                int stop = boundary(from + layout.getLineEnd(Math.max(0, fit-1)));
+                return stop > from ? stop : source.offsetByCodePoints(from, 1);
+            }
+            size = Math.min(size * 2, LIMIT);
+        }
+    }
+
+    private int previous(int to) {
+        int size = 1024;
+        int visibleEnd = to > 0 && source.charAt(to-1) == '\n' ? to-1 : to;
+        while (true) {
+            int from = boundary(Math.max(0, visibleEnd - size));
+            Layout layout = measure(from, visibleEnd);
+            int line = layout.getLineCount()-1;
+            while (line > 0 && layout.getHeight() - layout.getLineTop(line-1) <= height) line--;
+            if (line > 0 || from == 0 || size == LIMIT) {
+                int start = boundary(from + layout.getLineStart(line));
+                return start < to ? start : source.offsetByCodePoints(to, -1);
+            }
+            size = Math.min(size * 2, LIMIT);
+        }
+    }
+}

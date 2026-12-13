@@ -149,7 +149,7 @@ final class ReaderProbe {
         SharedPreferences prefs = app.getSharedPreferences("legacy", Context.MODE_PRIVATE);
         int start = 1321;
         if (!prefs.edit().putString("scope","demo").putString("demo_42_name","Тест")
-                .putBoolean("readerHint",true).putInt(POSITION,start).commit()) throw new AssertionError("Test state");
+                .putBoolean("pages",false).putBoolean("readerHint",true).putInt(POSITION,start).commit()) throw new AssertionError("Test state");
         Intent intent = new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity = (MainActivity)test.startActivitySync(intent);
         await("home", () -> {
@@ -208,8 +208,80 @@ final class ReaderProbe {
             activity.onBackPressed();
             if (!(page() instanceof LinearLayout) || prefs.getInt(POSITION,0) != start)
                 throw new AssertionError("Lost position or source list");
-            activity.finish();
             return true;
         });
+        checkPages(prefs, start);
+    }
+
+    private void gesture(float from, float to) {
+        float width = pane.getWidth(), y = pane.getHeight() / 2f;
+        long now = SystemClock.uptimeMillis();
+        for (int step=0; step<3; step++) {
+            int action = step==0 ? MotionEvent.ACTION_DOWN : step==1 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_UP;
+            MotionEvent event = MotionEvent.obtain(now,now+step*30,action,
+                    width * (from + (to-from)*step/2f),y,0);
+            pane.dispatchTouchEvent(event);
+            event.recycle();
+        }
+    }
+
+    private void checkPages(SharedPreferences prefs, int start) {
+        prefs.edit().putBoolean("pages",true).putBoolean("volume",true)
+                .putBoolean("pageHint",true).putInt("font",40).apply();
+        await("reopen paginated", () -> {
+            ViewGroup listScreen = (ViewGroup)page();
+            ListView list = (ListView)listScreen.getChildAt(listScreen.getChildCount()-1);
+            return list.getChildCount() > 0 && list.performItemClick(list.getChildAt(0),0,0);
+        });
+        await("first page", () -> {
+            if (!(page() instanceof ReaderPane)) return false;
+            pane = (ReaderPane)page();
+            return pane.text.length() > 0 && pane.text.getHeight() > 0 && pane.scroll.getScrollY() == 0;
+        });
+        test.waitForIdleSync();
+        await("page gestures", () -> {
+            if (prefs.getInt(POSITION,-1) != start || !fixture.text.startsWith(pane.text.getText().toString(),start))
+                throw new AssertionError("Page did not start at anchor");
+            if (pane.text.getHeight() > pane.scroll.getHeight()) throw new AssertionError("Partial last line");
+            gesture(.9f,.9f);
+            int next = prefs.getInt(POSITION,-1);
+            if (next <= start) throw new AssertionError("Right tap");
+            gesture(.15f,.85f);
+            if (prefs.getInt(POSITION,-1) != start) throw new AssertionError("Right swipe");
+            activity.onKeyDown(KeyEvent.KEYCODE_VOLUME_DOWN,new KeyEvent(0,KeyEvent.KEYCODE_VOLUME_DOWN));
+            activity.onKeyUp(KeyEvent.KEYCODE_VOLUME_DOWN,new KeyEvent(1,KeyEvent.KEYCODE_VOLUME_DOWN));
+            if (prefs.getInt(POSITION,-1) != next) throw new AssertionError("Volume");
+            gesture(.1f,.1f);
+            if (prefs.getInt(POSITION,-1) != start) throw new AssertionError("Left tap");
+            tap();
+            gesture(.8f,.2f);
+            if (prefs.getInt(POSITION,-1) != start) throw new AssertionError("Swipe under menu");
+            pane.panels(false);
+            return true;
+        });
+        await("100 page turns", () -> {
+            StringBuilder sample = new StringBuilder();
+            while (sample.length() < 50000) sample.append("Текст страницы 😀. Короткая строка. Длинная строка для проверки переноса.\n");
+            String source = sample.toString();
+            float density = activity.getResources().getDisplayMetrics().density;
+            PageFlow flow = new PageFlow(source, 1, pane.text, (int)(320*density), (int)(400*density));
+            int[] starts = new int[101];
+            for (int i=0; i<100; i++) {
+                starts[i] = flow.start();
+                int end = flow.end();
+                if (end <= flow.start() || Fb2Positions.isLowSurrogate(source.charAt(flow.start()))
+                        || !source.startsWith(flow.displayed(), flow.start()) || !flow.turn(1) || flow.start() != end)
+                    throw new AssertionError("Gap or broken character on page " + i);
+            }
+            for (int i=99; i>=0; i--)
+                if (!flow.turn(-1) || flow.start() != starts[i]) throw new AssertionError("Reverse page " + i);
+            if (!flow.turn(-1) || flow.start()!=0 || !flow.turn(1) || flow.start()!=1)
+                throw new AssertionError("Previous page before initial anchor");
+            return true;
+        });
+        test.runOnMainSync(() -> activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+        await("portrait page", () -> pane.getWidth() < pane.getHeight() && prefs.getInt(POSITION,-1)==start
+                && pane.text.length()>0 && fixture.text.startsWith(pane.text.getText().toString(),start));
+        test.runOnMainSync(() -> activity.finish());
     }
 }

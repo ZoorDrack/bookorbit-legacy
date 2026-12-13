@@ -37,7 +37,12 @@ public final class MainActivity extends Activity {
     private ReaderPane pane;
     private String readerOrigin;
     private int returnOffset = -1;
-    private boolean showStatus;
+    private boolean showStatus, paged, mirror, volume;
+    private PageFlow pages;
+    private AutoSender sender;
+    private boolean closing;
+    private String autoStatus;
+    private int volumeDown;
     private int chunkStart;
     private int chunkEnd;
     private int offset;
@@ -63,8 +68,14 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
 
+    @Override protected void onStop() {
+        if (sender != null && !isChangingConfigurations()) sender.flush();
+        super.onStop();
+    }
+
     @Override
     protected void onDestroy() {
+        if (sender != null) sender.stop();
         destroyed = true;
         if (loading != null) loading.dismiss();
         super.onDestroy();
@@ -204,14 +215,14 @@ public final class MainActivity extends Activity {
         text = null;
         pane = null;
         reset("home");
-        heading("BookOrbit Legacy 0.0.7");
+        heading("BookOrbit Legacy 0.0.8");
         info(api == null ? "Сервер не подключён. Скачанные книги доступны без сети." : "Подключено: " + api.base);
         addButton(api == null ? "Подключиться к BookOrbit" : "Библиотеки", () -> {
             if (api == null) loginScreen(); else libraries();
         });
         addButton("Скачанные книги", this::offline);
         if (api != null) addButton("Другое подключение", this::loginScreen);
-        info("FB2 · Место чтения сохраняется на планшете. Отправка на сервер вручную, только вперёд и с подтверждением.");
+        info("FB2 · Место чтения сохраняется на планшете. Обмен с сервером — в меню «Синхронизация».");
     }
 
     private EditText field(String hint, String value, boolean password) {
@@ -371,6 +382,8 @@ public final class MainActivity extends Activity {
     private static final class Record {
         int fileId;
         boolean onlineOnly;
+        ProgressSync.Session session;
+        String syncWarning;
         String name;
 
         Record(int i, String n) {
@@ -414,7 +427,16 @@ public final class MainActivity extends Activity {
             JSONObject remote = null;
             String warning = null;
             try {
-                remote = api.progress(r.fileId);
+                if (autoEnabled()) {
+                    try {
+                        r.session = new ProgressSync.Session(api, r.fileId, reading.book,
+                                r.onlineOnly ? null : file(r.fileId));
+                        remote = r.session.position();
+                    } catch (Exception unavailable) {
+                        r.syncWarning = "Автоотправка приостановлена. Проверь позицию вручную.";
+                    }
+                }
+                if (r.session == null) remote = api.progress(r.fileId);
             } catch (Exception e) {
                 warning = e.getMessage();
             }
@@ -525,11 +547,22 @@ public final class MainActivity extends Activity {
         readerOrigin = screen;
         returnOffset = -1;
         showStatus = prefs.getBoolean("readerStatus", true);
+        paged = prefs.getBoolean("pages", true);
+        mirror = prefs.getBoolean("mirror", false);
+        volume = prefs.getBoolean("volume", false);
         current = o.record;
         if (current.onlineOnly) message("Книга открыта для чтения. Скачивание недоступно (HTTP 403).");
         book = o.book;
         offset = clamp(at);
+        autoStatus = current.syncWarning;
+        if (current.session != null) {
+            attachSender(current.session);
+            current.session = null;
+        } else if (autoEnabled() && autoStatus == null) {
+            autoStatus = "Открыто из скачанных. Возобнови автоотправку вручную для этой книги.";
+        }
         reader();
+        if (autoStatus != null) message(autoStatus);
     }
 
     private int clamp(int at) {
@@ -553,7 +586,21 @@ public final class MainActivity extends Activity {
             if (!busy && event.getRepeatCount() == 0) pane.toggle();
             return true;
         }
+        if (pane != null && paged && volume && !pane.isOpen() && !busy
+                && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
+            volumeDown = code;
+            if (event.getRepeatCount() == 0) moveWindow(code == KeyEvent.KEYCODE_VOLUME_DOWN ? 1 : -1);
+            return true;
+        }
         return super.onKeyDown(code, event);
+    }
+
+    @Override public boolean onKeyUp(int code, KeyEvent event) {
+        if (volumeDown != 0 && volumeDown == code) {
+            volumeDown = 0;
+            return true;
+        }
+        return super.onKeyUp(code, event);
     }
 
     private String mode() {
@@ -571,7 +618,7 @@ public final class MainActivity extends Activity {
             @Override public void sync() { comparePositions(); }
             @Override public void move(int direction) { moveWindow(direction); }
             @Override public void scrolled(ScrollView source) {
-                if (scroll != source || restoring || pane == null) return;
+                if (paged || scroll != source || restoring || pane == null) return;
                 int next = visibleOffset();
                 if (offset != next) {
                     offset = next;
@@ -582,24 +629,69 @@ public final class MainActivity extends Activity {
                 if (returnOffset >= 0 && !restoring) {
                     int target = returnOffset;
                     returnOffset = -1;
+                    if (sender != null) sender.cancelPending();
                     pane.panels(false);
                     renderAt(target);
                 }
             }
         });
+        pane.pages(paged, mirror);
         text = pane.text;
         scroll = pane.scroll;
         setContentView(pane);
         renderAt(offset);
-        if (!prefs.getBoolean("readerHint", false)) {
+        if (paged && !prefs.getBoolean("pageHint", false)) {
+            message("Коснись края или проведи вбок, чтобы листать. Меню открывается по центру.");
+            prefs.edit().putBoolean("pageHint", true).apply();
+        } else if (!paged && !prefs.getBoolean("readerHint", false)) {
             message("Коснись центра, чтобы открыть меню. В конце текста проведи вверх ещё раз.");
             prefs.edit().putBoolean("readerHint", true).apply();
         }
     }
 
+    private boolean autoEnabled() {
+        return api != null && prefs.getBoolean(scope + "_autoPage", false);
+    }
+
+    private void attachSender(ProgressSync.Session session) {
+        if (sender != null) sender.stop();
+        autoStatus = null;
+        sender = new AutoSender(session, offset, (saved, error) -> {
+            if (destroyed) return;
+            if (error != null) {
+                sender = null;
+                autoStatus = "Автоотправка приостановлена. Место сохранено на планшете.";
+                if (error instanceof IOException && error.getMessage() != null
+                        && error.getMessage().contains("CFI")) autoStatus = "Нет точного CFI. Автоотправка приостановлена.";
+                message(autoStatus + " Проверь «Синхронизация».");
+            } else if (saved) {
+                autoStatus = "Последняя отправка подтверждена сервером.";
+            }
+            if (closing && (sender == null || !sender.sending())) finishClosing();
+        });
+    }
+
     private void closeBook() {
+        if (closing) return;
         saveLocal();
+        if (sender != null && sender.flush()) {
+            closing = busy = true;
+            loading = ProgressDialog.show(this, "BookOrbit Legacy", "Отправка позиции…", true, false);
+            return;
+        }
+        finishClosing();
+    }
+
+    private void finishClosing() {
+        if (closing) {
+            loading.dismiss();
+            loading = null;
+            busy = closing = false;
+        }
+        if (sender != null) sender.stop();
+        sender = null;
         renderId++;
+        pages = null;
         screen = readerOrigin;
         current = null;
         book = null;
@@ -651,6 +743,33 @@ public final class MainActivity extends Activity {
         status.setText("Строка прогресса");
         status.setChecked(showStatus);
         form.addView(status, new LinearLayout.LayoutParams(-1, dp(48)));
+        RadioGroup layout = new RadioGroup(themed);
+        layout.setOrientation(LinearLayout.HORIZONTAL);
+        RadioButton sheets = new RadioButton(themed);
+        RadioButton continuous = new RadioButton(themed);
+        sheets.setId(View.generateViewId());
+        continuous.setId(View.generateViewId());
+        sheets.setText("Страницы");
+        continuous.setText("Прокрутка");
+        layout.addView(sheets, new RadioGroup.LayoutParams(0, -2, 1));
+        layout.addView(continuous, new RadioGroup.LayoutParams(0, -2, 1));
+        layout.check(paged ? sheets.getId() : continuous.getId());
+        form.addView(layout, 0);
+        CheckBox mirrored = new CheckBox(themed);
+        mirrored.setText("Зеркальные касания и свайпы");
+        mirrored.setChecked(mirror);
+        CheckBox keys = new CheckBox(themed);
+        keys.setText("Листать клавишами громкости");
+        keys.setChecked(volume);
+        for (CheckBox choice : new CheckBox[]{mirrored, keys}) {
+            choice.setMinHeight(dp(48));
+            choice.setEnabled(paged);
+            form.addView(choice);
+        }
+        layout.setOnCheckedChangeListener((group, id) -> {
+            mirrored.setEnabled(sheets.isChecked());
+            keys.setEnabled(sheets.isChecked());
+        });
         ScrollView container = new ScrollView(themed);
         container.addView(form);
         builder.setTitle("Оформление").setView(container).setNegativeButton("Отмена", null)
@@ -658,7 +777,12 @@ public final class MainActivity extends Activity {
                     fontSize = size[0];
                     night = dark.isChecked();
                     showStatus = status.isChecked();
+                    if (sender != null && !sheets.isChecked()) sender.cancelPending();
+                    paged = sheets.isChecked();
+                    mirror = mirrored.isChecked();
+                    volume = keys.isChecked();
                     prefs.edit().putInt("font", fontSize).putBoolean("night", night)
+                            .putBoolean("pages", paged).putBoolean("mirror", mirror).putBoolean("volume", volume)
                             .putBoolean("readerStatus", showStatus).apply();
                     reader();
                 }).show();
@@ -668,12 +792,24 @@ public final class MainActivity extends Activity {
         if (pane == null || restoring) return;
         pane.panels(false);
         if (offset == at) return;
+        if (sender != null) sender.cancelPending();
         returnOffset = offset;
         renderAt(at);
     }
 
     private void moveWindow(int direction) {
         if (restoring || busy) return;
+        if (paged) {
+            if (pages == null) return;
+            pane.panels(false);
+            if (!pages.turn(direction)) {
+                message(direction > 0 ? "Конец книги" : "Начало книги");
+                return;
+            }
+            showPage();
+            if (sender != null) sender.moved(offset);
+            return;
+        }
         if (direction > 0) {
             if (chunkEnd < book.text.length()) jump(chunkEnd);
             else {
@@ -694,8 +830,38 @@ public final class MainActivity extends Activity {
         renderAt(at, false);
     }
 
+    private void showPage() {
+        offset = pages.start();
+        text.setText(pages.displayed());
+        scroll.scrollTo(0, 0);
+        persistOffset();
+        updateIndicator();
+    }
+
+    private void repaginate() {
+        restoring = true;
+        int render = ++renderId;
+        ScrollView target = scroll;
+        target.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                target.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (render != renderId || scroll != target || !paged) return true;
+                pages = new PageFlow(book.text, offset, text, target.getWidth(), target.getHeight());
+                showPage();
+                restoring = false;
+                return false;
+            }
+        });
+        target.requestLayout();
+    }
+
     private void renderAt(int at, boolean tail) {
         offset = clamp(at);
+        pages = null;
+        if (paged) {
+            repaginate();
+            return;
+        }
         int anchor = Math.min(offset, book.text.length() - 1);
         // Keep the entire surrogate pair in the following block at a split.
         if (anchor + 1 < book.text.length() && (anchor + 1) % CHUNK == 0
@@ -748,7 +914,9 @@ public final class MainActivity extends Activity {
     }
 
     private void updateIndicator() {
-        if (pane != null) pane.update(book, offset, mode(), chunkStart > 0 || offset > 0, returnOffset >= 0);
+        if (pane == null) return;
+        pane.update(book, offset, mode(), offset > 0, returnOffset >= 0);
+        if (pages != null) pane.lastPage(pages.end() == book.text.length());
     }
 
     private void persistOffset() {
@@ -773,6 +941,7 @@ public final class MainActivity extends Activity {
     private void push() {
         if (api == null || restoring || current == null) return;
         saveLocal();
+        if (sender != null) sender.cancelPending();
         final Record record = current;
         final Api client = api;
         final Fb2 opened = book;
@@ -787,10 +956,16 @@ public final class MainActivity extends Activity {
                             message("Место на планшете изменилось. Сравни позиции заново.");
                             return;
                         }
+                        if (sender != null) {
+                            sender.stop();
+                            sender = null;
+                            autoStatus = "Автоотправка приостановлена до подтверждения позиции.";
+                        }
                         async("Проверка и сохранение…", () -> {
                             plan.confirm();
                             return String.format(Locale.US, "Сервер подтвердил %.2f%% · по CFI", plan.percentage);
                         }, status -> {
+                            if (autoEnabled()) attachSender(new ProgressSync.Session(plan, opened));
                             pane.panels(false);
                             message(status);
                         });
@@ -798,33 +973,115 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void enableAuto() {
+        readerDialog().setTitle("Автоотправка страниц")
+                .setMessage("Для этого профиля — через 5 секунд после перелистывания или сразу при выходе. "
+                        + "Только вперёд по CFI. Первая отправка сверит скачанную книгу с сервером. "
+                        + "Проверка файла выполняется один раз за сеанс.\n\n"
+                        + "BookOrbit может обновить статус книги и связанную аудиопозицию.")
+                .setNegativeButton("Отмена", null).setPositiveButton("Включить", (d,w) ->
+                    async("Проверка позиции…", () -> new ProgressSync.Session(api, current.fileId, book,
+                            current.onlineOnly ? null : file(current.fileId)), session -> {
+                        prefs.edit().putBoolean(scope + "_autoPage", true).apply();
+                        attachSender(session);
+                        pane.panels(false);
+                        message(paged ? "Автоотправка включена со следующей страницы."
+                                : "Для автоотправки выбери «Аа» → «Страницы».");
+                    })).show();
+    }
+
     private void comparePositions() {
         if (restoring) return;
         if (api == null) {
-            showPositions(null);
+            showPositions(null, false);
             return;
         }
+        if (sender != null) {
+            if (sender.sending()) {
+                message("Идёт отправка позиции. Дождись завершения.");
+                return;
+            }
+            sender.pause();
+        }
         final int id = current.fileId;
-        async("Сравнение позиций…", () -> api.progress(id), this::showPositions);
+        async("Сравнение позиций…", () -> {
+            try { return new JSONObject[]{api.progress(id)}; }
+            catch (Exception unavailable) { return new JSONObject[0]; }
+        }, result -> showPositions(result.length == 0 ? null : result[0], result.length == 0));
     }
 
-    private void showPositions(JSONObject data) {
+    private void showPositions(JSONObject data, boolean failed) {
+        if (failed && sender != null) {
+            sender.stop();
+            sender = null;
+            autoStatus = "Автоотправка приостановлена. Проверь подключение.";
+        }
         Position remote = data == null ? null : new Position(book, data);
         String local = book.positions.encode(offset, book.text) == null ? "нет точного CFI" : "по CFI";
         String server = api == null ? "Офлайн. Для обмена войди в BookOrbit."
+                : failed ? "Позиция сервера недоступна. Проверь сеть и вход."
                 : remote == null ? "На сервере нет позиции." : "Сервер · " + remote.description();
         String summary = String.format(Locale.US, "Планшет · %.2f%% · %s\n\n%s", percent(book, offset), local, server);
-        AlertDialog.Builder dialog = readerDialog().setTitle("Синхронизация")
-                .setMessage(summary).setNegativeButton("Закрыть", null);
-        if (remote != null) dialog.setNeutralButton("↓ С сервера", (d,w) ->
+        AlertDialog.Builder builder = readerDialog().setTitle("Синхронизация").setNegativeButton("Закрыть", null);
+        Context themed = builder.getContext();
+        LinearLayout form = new LinearLayout(themed);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        TextView info = new TextView(themed);
+        info.setTextSize(16);
+        info.setText(summary);
+        form.addView(info);
+        CheckBox automatic = new CheckBox(themed);
+        automatic.setMinHeight(dp(48));
+        automatic.setText("Автоотправка страниц · 5 с");
+        automatic.setChecked(autoEnabled());
+        automatic.setEnabled(api != null);
+        form.addView(automatic);
+        if (autoEnabled()) {
+            TextView detail = new TextView(themed);
+            detail.setText(!paged ? "Доступно в режиме «Страницы»." :
+                    autoStatus == null ? "Только вперёд. При выходе — сразу." : autoStatus);
+            form.addView(detail);
+        }
+        ScrollView container = new ScrollView(themed);
+        container.addView(form);
+        AlertDialog dialog = builder.setView(container).create();
+        automatic.setOnClickListener(v -> {
+            if (!automatic.isChecked()) {
+                if (sender != null) sender.stop();
+                sender = null;
+                autoStatus = null;
+                prefs.edit().putBoolean(scope + "_autoPage", false).apply();
+                message("Автоотправка выключена.");
+            } else enableAuto();
+            dialog.dismiss();
+        });
+        if (autoEnabled() && sender == null) {
+            addSyncButton(form, dialog, "Возобновить для этой книги", this::enableAuto);
+        }
+        if (remote != null) addSyncButton(form, dialog, "↓ С сервера", () ->
                 readerDialog().setTitle("Перейти к позиции сервера?")
                         .setMessage(remote.description() + "\nИзменится только место на планшете.")
                         .setPositiveButton("Перейти", (confirm,button) -> {
                             jump(remote.offset);
                             message("С сервера " + remote.description());
                         }).setNegativeButton("Отмена", null).show());
-        if (api != null) dialog.setPositiveButton("↑ На сервер", (d,w) -> push());
+        if (api != null) addSyncButton(form, dialog, "↑ На сервер", this::push);
+        dialog.setOnDismissListener(d -> { if (sender != null) sender.resume(); });
         dialog.show();
+    }
+
+    private void addSyncButton(LinearLayout form, AlertDialog dialog, String label, Runnable action) {
+        Button button = new Button(form.getContext());
+        button.setAllCaps(false);
+        button.setText(label);
+        button.setMinHeight(dp(48));
+        button.setOnClickListener(v -> {
+            if (sender != null) sender.cancelPending();
+            dialog.dismiss();
+            action.run();
+        });
+        form.addView(button);
     }
 
     @Override
