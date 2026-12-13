@@ -31,19 +31,19 @@ public class ReadingTimeTest {
                 new Fb2.Chapter("II",2400),new Fb2.Chapter("II.1",2400));
         assertEquals("",time.chapter(Collections.<Fb2.Chapter>emptyList(),800));
         assertEquals("",time.chapter(chapters,0));
-        assertEquals("≈ 2 мин",time.chapter(chapters,800));
-        assertEquals("≈ 4 мин",time.book(800));
+        assertEquals("2 мин",time.chapter(chapters,800));
+        assertEquals("4 мин",time.book(800));
         assertEquals("< 1 мин",time.chapter(chapters,2399));
-        assertEquals("≈ 2 мин",time.chapter(chapters,2400));
+        assertEquals("2 мин",time.chapter(chapters,2400));
         assertEquals("0 мин",time.book(4000));
     }
 
     @Test public void roundingAndCarry() {
         assertEquals("< 1 мин",ReadingTime.format(1599));
-        assertEquals("≈ 1 мин",ReadingTime.format(1600));
-        assertEquals("≈ 2 мин",ReadingTime.format(2400));
-        assertEquals("≈ 1 ч",ReadingTime.format(59*1600+800));
-        assertEquals("≈ 2 ч",ReadingTime.format(120*1600-1));
-        assertEquals("≈ 2 ч 4 мин",ReadingTime.format(124*1600));
+        assertEquals("1 мин",ReadingTime.format(1600));
+        assertEquals("2 мин",ReadingTime.format(2400));
+        assertEquals("1 ч",ReadingTime.format(59*1600+800));
+        assertEquals("2 ч",ReadingTime.format(120*1600-1));
+        assertEquals("2 ч 4 мин",ReadingTime.format(124*1600));
     }
 }

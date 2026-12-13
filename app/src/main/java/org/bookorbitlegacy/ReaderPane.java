@@ -76,6 +76,7 @@ final class ReaderPane extends FrameLayout {
         int muted = night ? 0xffbdb8ae : 0xff635e54;
         chapter = line(12, muted);
         percent = line(12, muted);
+        percent.setPadding(dp(8),0,0,0);
         footer.addView(chapter, fill());
         footer.addView(percent);
         footer.setVisibility(style.status ? VISIBLE : GONE);
@@ -119,7 +120,7 @@ final class ReaderPane extends FrameLayout {
         bookTime=line(12,CREAM);
         times.addView(chapterTime,fill());
         times.addView(bookTime);
-        times.setVisibility(style.showTime ? VISIBLE : GONE);
+        times.setVisibility(style.showMenuTime ? VISIBLE : GONE);
         bottom.addView(times);
         FrameLayout track = new FrameLayout(context);
         track.setBackgroundColor(0xff50645f);
@@ -328,9 +329,11 @@ final class ReaderPane extends FrameLayout {
         opened = book;
         anchor = at;
         chapter.setText(heading(at));
-        String info=style.showTime ? "Книга " + book.time.book(at) : mode;
-        percent.setText("  " + percentage(at) + " · " + info);
-        percent.setContentDescription(percentage(at) + ", " + mode + (style.showTime ? ", " + info : ""));
+        String progressText=percentage(at);
+        String time=style.showFooterTime ? book.time.book(at) : "";
+        percent.setText(style.showFooterTime ? progressText + " · " + time : progressText);
+        percent.setContentDescription(progressText + ", " + mode
+                + (style.showFooterTime ? ", до конца книги " + time : ""));
         if (!tracking) {
             position.setMax(book.text.length());
             position.setProgress(at);
@@ -353,7 +356,7 @@ final class ReaderPane extends FrameLayout {
     private void preview(int at) {
         caption.setText(heading(at));
         status.setText("  " + percentage(at));
-        if (style.showTime) {
+        if (style.showMenuTime) {
             String estimate=opened.time.chapter(opened.chapters,at);
             chapterTime.setText(estimate.isEmpty() ? "" : "Глава " + estimate);
             bookTime.setText("Книга " + opened.time.book(at));

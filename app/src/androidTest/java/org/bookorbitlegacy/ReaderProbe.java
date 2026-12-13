@@ -185,12 +185,22 @@ final class ReaderProbe {
         PageFlow page=new PageFlow(fixture.text,start,tv,width,target.scroll.getHeight(),indent,book);
         target.display(fixture,page.displayed(),page.start(),page.cuts());
         target.update(fixture,start,"Офлайн",true,true);
+        layout(target,width,height);
+        if (!"37.16% · 26 мин".contentEquals(target.percent.getText()))
+            throw new AssertionError("Compact progress: "+target.percent.getText());
+        capture(report,target,600,"READING");
+        style.showFooterTime=false;
+        target.update(fixture,start,"Офлайн",true,true);
+        if (!"37.16%".contentEquals(target.percent.getText()))
+            throw new AssertionError("Time disabled: "+target.percent.getText());
         target.panels(true);
         layout(target,width,height);
-        if (!"Глава ≈ 5 мин".contentEquals(target.chapterTime.getText())
-                || !"Книга ≈ 26 мин".contentEquals(target.bookTime.getText()))
+        if (!"Глава 5 мин".contentEquals(target.chapterTime.getText())
+                || !"Книга 26 мин".contentEquals(target.bookTime.getText()))
             throw new AssertionError("Unexpected sample estimates: "+target.bookTime.getText());
         capture(report,target,600,"PROSE");
+        style.showFooterTime=true;
+        target.update(fixture,start,"Офлайн",true,true);
         SeekBar bar=(SeekBar)find(target,"Переход по книге");
         report.putString("geometry","PROSE_METRICS width="+available+" indent="+tv.getLayout().getPrimaryHorizontal(0)
                 +" lineEnd="+tv.getLayout().getLineRight(1)+" slider="+bar.getWidth()+"x"+bar.getHeight()
@@ -298,6 +308,19 @@ final class ReaderProbe {
         p.edit().clear().putInt("indent",0).apply();
         ReaderStyle s=ReaderStyle.read(p);
         if (!s.keepAwake || !s.animate) throw new AssertionError("Reader defaults");
+        if (!s.showFooterTime || !s.showMenuTime) throw new AssertionError("Time defaults");
+        p.edit().putBoolean("remainingTime",false).apply();
+        ReaderStyle old=ReaderStyle.read(p);
+        if (old.showMenuTime || old.showFooterTime) throw new AssertionError("Old preference lost");
+        s.showFooterTime=false;
+        s.save(p);
+        ReaderStyle menuOnly=ReaderStyle.read(p);
+        if (menuOnly.showFooterTime || !menuOnly.showMenuTime) throw new AssertionError("Menu only");
+        s.showFooterTime=true;
+        s.showMenuTime=false;
+        s.save(p);
+        ReaderStyle footerOnly=ReaderStyle.read(p);
+        if (!footerOnly.showFooterTime || footerOnly.showMenuTime) throw new AssertionError("Footer only");
         s.keepAwake=false;
         s.animate=false;
         if (s.indent!=24 || !s.justify) throw new AssertionError("Old defaults");
@@ -419,7 +442,7 @@ final class ReaderProbe {
         for (int i=0;i<data.length();i+=1000)
             preview.append("\n").append(key).append("_PREVIEW ").append(data,i,Math.min(i+1000,data.length()));
         // Keep individual binder transactions small on API 19.
-        if (key.equals("SHELVES") || key.equals("CATALOG") || key.equals("LOCAL")) {
+        if (key.equals("READING") || key.equals("SHELVES") || key.equals("CATALOG") || key.equals("LOCAL")) {
             android.os.Bundle part=new android.os.Bundle();
             part.putString(key,preview.toString());
             test.sendStatus(1,part);

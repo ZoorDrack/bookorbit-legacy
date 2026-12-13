@@ -301,7 +301,7 @@ public final class MainActivity extends Activity {
         items.add(new ShelfView.Entry(LoginSymbol.DOWNLOAD, "Скачанные книги", "Чтение без сети", "", ready(this::offline)));
         items.add(new ShelfView.Entry(LoginSymbol.LOGOUT, "Выйти из аккаунта", prefs.getString("username",""), "", ready(this::confirmLogout)));
         ShelfView menu = new ShelfView(this, "Главное меню", api.base, null, null, "", 0, null, items, "");
-        menu.footer("BookOrbit Legacy 0.0.20" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
+        menu.footer("BookOrbit Legacy 0.0.21" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
         showShelf("home", menu);
         ReadingShelf.attach(menu,api,prefs,scope,(bookId,fileId,label) -> {
             if (busy || root!=menu || !"home".equals(screen)) return;

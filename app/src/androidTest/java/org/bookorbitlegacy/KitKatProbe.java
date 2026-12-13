@@ -152,7 +152,7 @@ public final class KitKatProbe extends Instrumentation {
             report.putString("pictures",new ReaderProbe(this).checkIllustrations(report));
             new ReaderProbe(this).checkNotes();
             new ReaderProbe(this).check(new java.io.File(getTargetContext().getCacheDir(), "probe.fb2"), fixture, report);
-            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK SESSIONS_OK NAVIGATION_OK NOTES_OK IMAGES_OK TYPOGRAPHY_OK KITKAT_READER_OK LAYOUTS_24_OK PAGES_100_OK AUTO_5S_OK IME_RESIZE_OK LOGIN_UI_OK LAUNCHER_OK STYLE_OK JUSTIFY_OK SLIDER_OK SETTINGS_SLIDERS_OK TURN_MENU_OK HYPHENS_OK CHAPTER_BREAK_OK SCREEN_OK AUTO_DEFAULT_OK AUTH_RESTORE_OK OFFLINE_SYNC_OK SWIPE_OK READING_TIME_OK HOME_ACTIONS_OK HOME_OK SHELVES_OK " + cipher + " SNI verified, untrusted CA rejected");
+            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK SESSIONS_OK NAVIGATION_OK NOTES_OK IMAGES_OK TYPOGRAPHY_OK KITKAT_READER_OK LAYOUTS_24_OK PAGES_100_OK AUTO_5S_OK IME_RESIZE_OK LOGIN_UI_OK LAUNCHER_OK STYLE_OK JUSTIFY_OK SLIDER_OK SETTINGS_SLIDERS_OK TURN_MENU_OK HYPHENS_OK CHAPTER_BREAK_OK SCREEN_OK AUTO_DEFAULT_OK AUTH_RESTORE_OK OFFLINE_SYNC_OK SWIPE_OK READING_TIME_OK COMPACT_TIME_OK HOME_ACTIONS_OK HOME_OK SHELVES_OK " + cipher + " SNI verified, untrusted CA rejected");
             finish(-1, report);
         } catch (Throwable ex) {
             report.putString("failure", android.util.Log.getStackTraceString(ex));

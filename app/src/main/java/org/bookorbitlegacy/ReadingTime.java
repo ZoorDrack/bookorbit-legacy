@@ -56,7 +56,7 @@ final class ReadingTime {
         if (bytes<=0) return "0 мин";
         if (bytes<RATE) return "< 1 мин";
         int minutes=(bytes+RATE/2)/RATE;
-        if (minutes<60) return "≈ "+minutes+" мин";
-        return "≈ "+minutes/60+" ч"+(minutes%60==0 ? "" : " "+minutes%60+" мин");
+        if (minutes<60) return minutes+" мин";
+        return minutes/60+" ч"+(minutes%60==0 ? "" : " "+minutes%60+" мин");
     }
 }

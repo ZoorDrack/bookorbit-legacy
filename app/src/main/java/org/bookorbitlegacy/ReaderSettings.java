@@ -204,7 +204,8 @@ final class ReaderSettings {
             if (draft.brightness >= 0)
                 slider("Яркость книги"," %",5,100,1,draft.brightness,v -> draft.brightness = v);
             option("Не выключать экран при чтении",draft.keepAwake,v -> draft.keepAwake = v==1);
-            option("Оставшееся время чтения",draft.showTime,v -> draft.showTime = v==1);
+            option("Время в строке прогресса",draft.showFooterTime,v -> draft.showFooterTime = v==1);
+            option("Время в меню чтения",draft.showMenuTime,v -> draft.showMenuTime = v==1);
         } else {
             label("Режим чтения");
             LinearLayout modes = row();
