@@ -65,9 +65,20 @@ final class ReaderProbe {
         return null;
     }
 
+    private static String unwrapped(ReaderPane target) {
+        StringBuilder out=new StringBuilder();
+        CharSequence value=target.text.getText();
+        for (int i=0;i<value.length();i++) {
+            if (target.original(i)==target.original(i+1)) {
+                if (value.charAt(i)!='-') throw new AssertionError("Unexpected inserted character");
+            } else out.append(value.charAt(i));
+        }
+        return out.toString();
+    }
+
     private boolean visible(int offset) {
         if (pane.text.getLayout() == null) return false;
-        int line = pane.text.getLayout().getLineForOffset(offset);
+        int line = pane.text.getLayout().getLineForOffset(pane.shown(offset));
         int y = pane.text.getLayout().getLineTop(line) + pane.text.getTotalPaddingTop() - pane.scroll.getScrollY();
         return y >= 0 && y < pane.scroll.getHeight();
     }
@@ -149,7 +160,7 @@ final class ReaderProbe {
         BookLayout book=new BookLayout(fixture,null,available,target.scroll.getHeight()-tv.getPaddingTop()
                 -tv.getPaddingBottom(),Math.round(tv.getTextSize()),indent);
         PageFlow page=new PageFlow(fixture.text,start,tv,width,target.scroll.getHeight(),indent,book);
-        target.display(fixture,page.displayed(),page.start());
+        target.display(fixture,page.displayed(),page.start(),page.cuts());
         target.update(fixture,start,"Офлайн",true,true);
         target.panels(true);
         layout(target,width,height);
@@ -161,6 +172,41 @@ final class ReaderProbe {
         checkSlider(bar,BookSeekBar.BLUE,BookSeekBar.TRACK);
         checkTextPreferences();
         checkProse(target,style,page,width,height,indent);
+        checkChapterBreaks(target,width,height,indent);
+    }
+
+    private void checkChapterBreaks(ReaderPane target,int width,int height,int indent) {
+        StringBuilder words=new StringBuilder();
+        for (int i=0;i<16;i++) words.append("Равномерное распределение длинных многосложных слов улучшает читаемость. ");
+        String xml="<FictionBook><body><section><title><p>Начало</p></title><p>Короткий текст.</p></section>"
+                +"<section><title><p>Глава вторая</p><p>Долгая дорога</p></title><p>"+words+"</p></section></body></FictionBook>";
+        Fb2 book;
+        try {
+            book=Fb2.parse(new java.io.ByteArrayInputStream(xml.getBytes("UTF-8")),android.util.Xml.newPullParser());
+        } catch (Exception ex) { throw new AssertionError(ex); }
+        TextView tv=target.text;
+        BookLayout styled=new BookLayout(book,null,width-tv.getPaddingLeft()-tv.getPaddingRight(),
+                height-tv.getPaddingTop()-tv.getPaddingBottom(),Math.round(tv.getTextSize()),indent);
+        int edge=book.chapters.get(1).offset;
+        PageFlow flow=new PageFlow(book.text,0,tv,width,height,indent,styled);
+        if (flow.end()!=edge || !flow.turn(1) || flow.start()!=edge ||
+                !flow.displayed().toString().startsWith("Глава вторая\nДолгая дорога"))
+            throw new AssertionError("Split chapter heading");
+        target.pages(true,false);
+        target.display(book,flow.displayed(),edge,flow.cuts());
+        layout(target,width,height);
+        if (flow.cuts().length==0 || !unwrapped(target).equals(flow.displayed().toString()))
+            throw new AssertionError("Hyphenation or text mapping");
+        for (int cut:flow.cuts()) {
+            int after=target.shown(cut);
+            android.text.Layout lines=tv.getLayout();
+            if (target.original(after)!=cut || lines.getLineEnd(lines.getLineForOffset(after-1))!=after)
+                throw new AssertionError("Hyphen inside line");
+        }
+        if (!flow.turn(-1) || flow.start()!=0 || flow.end()!=edge) throw new AssertionError("Previous chapter");
+        PageFlow back=new PageFlow(book.text,edge,tv,width,height,indent,styled,false);
+        if (back.cuts().length!=0 || !back.turn(-1) || back.start()!=0 || back.end()!=edge)
+            throw new AssertionError("Cold previous chapter");
     }
 
     private void checkSlider(SeekBar bar, int fill, int rail) {
@@ -186,7 +232,7 @@ final class ReaderProbe {
     private void checkProse(ReaderPane target,ReaderStyle style,PageFlow page,int width,int height,int indent) {
         TextView view=target.text;
         android.text.Layout justified=view.getLayout();
-        if (!page.displayed().toString().contentEquals(view.getText())) throw new AssertionError("Source changed");
+        if (!Hyphens.apply(page.displayed(),page.cuts()).toString().contentEquals(view.getText())) throw new AssertionError("Source changed");
         int lines=justified.getLineCount(), stretched=0, paragraphs=0;
         float[] right=new float[lines];
         int[] starts=new int[lines];
@@ -199,7 +245,7 @@ final class ReaderProbe {
             right[i]=justified.getLineRight(i);
         }
         style.justify=false;
-        target.display(fixture,page.displayed(),page.start());
+        target.display(fixture,page.displayed(),page.start(),page.cuts());
         layout(target,width,height);
         android.text.Layout plain=view.getLayout();
         if (lines!=plain.getLineCount()) throw new AssertionError("Wrapping changed");
@@ -215,7 +261,7 @@ final class ReaderProbe {
             throw new AssertionError("Aligned only "+stretched+" of "+lines+" right="+java.util.Arrays.toString(right));
         style.justify=true;
         target.pages(false,false);
-        target.display(fixture,page.displayed(),page.start());
+        target.display(fixture,page.displayed(),page.start(),page.cuts());
         layout(target,width,height);
         for (int i=0;i<lines;i++)
             if (Math.abs(view.getLayout().getLineRight(i)-right[i])>1) throw new AssertionError("Scroll alignment");
@@ -435,7 +481,7 @@ final class ReaderProbe {
         await("illustrated pages", () -> {
             highest[0]=Math.max(highest[0],android.os.Debug.getPss());
             if (pane.text.getHeight()>pane.scroll.getHeight()) throw new AssertionError("Picture overflow on page "+turns[0]);
-            if (pane.text.getText().toString().contains("Конец проверки")) return true;
+            if (unwrapped(pane).contains("Конец проверки")) return true;
             if (++turns[0]>65) throw new AssertionError("Could not reach last illustrated page");
             gesture(.85f,.15f);
             return false;
@@ -447,7 +493,7 @@ final class ReaderProbe {
         await("scrolling typography and cover", () -> {
             if (!(page() instanceof ReaderPane)) return false;
             pane=(ReaderPane)page();
-            return typography() && pane.text.getText().toString().contains("Конец проверки");
+            return typography() && unwrapped(pane).contains("Конец проверки");
         });
         test.runOnMainSync(() -> {
             android.text.Spanned content=(android.text.Spanned)pane.text.getText();
@@ -673,7 +719,7 @@ final class ReaderProbe {
         });
         test.waitForIdleSync();
         await("page gestures", () -> {
-            if (prefs.getInt(POSITION,-1) != start || !fixture.text.startsWith(pane.text.getText().toString(),start))
+            if (prefs.getInt(POSITION,-1) != start || !fixture.text.startsWith(unwrapped(pane),start))
                 throw new AssertionError("Page did not start at anchor");
             if (pane.text.getHeight() > pane.scroll.getHeight()) throw new AssertionError("Partial last line");
             gesture(.9f,.9f);
@@ -721,7 +767,7 @@ final class ReaderProbe {
         });
         test.runOnMainSync(() -> activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
         await("portrait page", () -> pane.getWidth() < pane.getHeight() && prefs.getInt(POSITION,-1)==start
-                && pane.text.length()>0 && fixture.text.startsWith(pane.text.getText().toString(),start));
+                && pane.text.length()>0 && fixture.text.startsWith(unwrapped(pane),start));
         test.waitForIdleSync();
         checkResize(prefs, start);
         checkNavigation(prefs, start);

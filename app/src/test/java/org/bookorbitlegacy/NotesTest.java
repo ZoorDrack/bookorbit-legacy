@@ -27,7 +27,7 @@ public class NotesTest {
             assertEquals(8999,book.notes.links.get(4).start);
             assertEquals(4,book.notes.firstOverlapping(9000));
             assertEquals("[1]",book.text.substring(8999,9002));
-            assertNull(book.positions.encode(one.start,book.text));
+            assertEquals(one.start,book.positions.resolve(book.positions.encode(one.start,book.text),book.text));
             int at = book.text.indexOf("Место для проверки");
             String cfi = book.positions.encode(at,book.text);
             assertEquals("epubcfi(/6/2!/4/2/12/1:0)",cfi);

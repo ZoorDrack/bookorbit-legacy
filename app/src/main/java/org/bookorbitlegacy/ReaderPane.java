@@ -183,13 +183,28 @@ final class ReaderPane extends FrameLayout {
         }
     }
 
-    void display(Fb2 book, CharSequence shown, int start) {
+    private int[] cuts=Hyphens.NONE;
+    int original(int at) { return Hyphens.original(cuts,at); }
+    int shown(int at) { return Hyphens.shown(cuts,at); }
+
+    void display(Fb2 book, CharSequence shown, int start) { display(book,shown,start,null); }
+
+    void display(Fb2 book, CharSequence shown, int start,int[] pageCuts) {
         scroll.clearAnimation();
         markers.clearAnimation();
         CharSequence value=markers.format(book,shown,start,style.theme==ReaderStyle.NIGHT);
         int end=start+value.length();
         boolean continues=end<book.pictures.length(book.text) && book.pictures.character(book.text,end)!='\n';
         int width=scroll.getWidth()>0 ? scroll.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        cuts=pageCuts;
+        if (cuts==null) {
+            int available=width-text.getPaddingLeft()-text.getPaddingRight();
+            cuts=style.hyphenate && available>0 ? new Hyphens(value,text.getPaint(),available,
+                    text.getLineSpacingMultiplier(),text.getLineSpacingExtra(),text.getIncludeFontPadding(),true).cuts
+                    : Hyphens.NONE;
+        }
+        markers.cuts=cuts;
+        value=Hyphens.apply(value,cuts);
         text.setText(style.justify ? Prose.align(text,value,width,continues) : value);
     }
 

@@ -16,7 +16,7 @@ final class ReaderStyle {
     static final int PAPER = 0, DAY = 1, NIGHT = 2;
     static final int DEFAULT_INDENT = 24;
     int theme = PAPER, font = 22, spacing = 125, margin = 18, vertical = 12, indent = DEFAULT_INDENT;
-    boolean justify = true, keepAwake = true, animate;
+    boolean hyphenate = true, justify = true, keepAwake = true, animate;
     int brightness = -1;
     boolean sans, edge, status = true, paged = true, mirror, volume;
 
@@ -30,6 +30,7 @@ final class ReaderStyle {
         s.indent = prefs.getInt("indent", DEFAULT_INDENT);
         // Old builds wrote zero even when the user only changed the theme.
         if (s.indent == 0 && !prefs.contains("justify")) s.indent = DEFAULT_INDENT;
+        s.hyphenate = prefs.getBoolean("hyphenate", true);
         s.justify = prefs.getBoolean("justify", true);
         s.brightness = prefs.getInt("brightness", -1);
         s.sans = prefs.getBoolean("sans", false);
@@ -44,7 +45,7 @@ final class ReaderStyle {
     }
 
     void save(SharedPreferences prefs) {
-        prefs.edit().putInt("theme", theme).putInt("font", font).putInt("spacing", spacing)
+        prefs.edit().putBoolean("hyphenate", hyphenate).putInt("theme", theme).putInt("font", font).putInt("spacing", spacing)
                 .putInt("margin", margin).putInt("vertical", vertical).putInt("indent", indent).putBoolean("justify", justify)
                 .putInt("brightness", brightness).putBoolean("sans", sans).putBoolean("edge", edge)
                 .putBoolean("readerStatus", status).putBoolean("pages", paged)

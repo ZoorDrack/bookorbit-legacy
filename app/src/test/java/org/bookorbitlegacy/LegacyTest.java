@@ -67,7 +67,7 @@ public class LegacyTest {
         assertFalse(b.text.contains("notes"));
         assertEquals(2, b.positions.resolve("epubcfi(/6/2!/4/2/2/1:2)", b.text));
         for (String invalid : new String[]{null, "", "epubcfi(/6/2!/4/2/2/1:1)",
-                "epubcfi(/6/2!/4/2/2/1:5)", "epubcfi(/6/2!/4/2/4/1:0)",
+                "epubcfi(/6/2!/4/2/2/1:5)", "epubcfi(/6/2!/4/2/4/1:2)",
                 "epubcfi(/6/2!/4/2/6/1:0)", "epubcfi(/6/2!/4/2/2/1:99999999999999)"}) {
             assertEquals(-1, b.positions.resolve(invalid, b.text));
         }
@@ -83,8 +83,22 @@ public class LegacyTest {
         assertEquals(at, b.positions.resolve("epubcfi(/6/4!/4/2[a]/2/4[p1]/1:2)", b.text));
         assertEquals(-1, b.positions.resolve("epubcfi(/6/4!/4/2[b]/2/4/1:2)", b.text));
         assertEquals("epubcfi(/6/4!/4/2/2/2/2/1:0)", b.positions.encode(b.text.indexOf("Глава"), b.text));
-        for (int bad : new int[]{at-1, -1, b.text.length(), b.text.indexOf("А"), b.text.indexOf("до"), b.text.indexOf("lost")})
+        for (int bad : new int[]{at-1, -1, b.text.length(), b.text.indexOf("lost")})
             assertNull(b.positions.encode(bad, b.text));
+    }
+
+    @Test public void foliateTextChunksAndRangesUseOriginalUtf16() throws Exception {
+        Fb2 b=parse("<FictionBook><body><section id='гл,1'><p>Я  вижу <emphasis>свет <strong>звезды</strong></emphasis>"
+                +" и   небо &amp; море</p><p>Дальше</p></section></body></FictionBook>");
+        String base="/6/2!/4/2/2";
+        int star=b.text.indexOf("звезды"), sky=b.text.indexOf("небо");
+        assertEquals("epubcfi("+base+"/2/2/1:0)",b.positions.encode(star,b.text));
+        assertEquals("epubcfi("+base+"/3:6)",b.positions.encode(sky,b.text));
+        assertEquals(star,b.positions.resolve("epubcfi(/6/2!/4/2[гл^,1]/2/2/2/1:0)",b.text));
+        assertEquals(star,b.positions.resolve("epubcfi("+base+",/2/2/1:0,/3:6)",b.text));
+        assertEquals(-1,b.positions.resolve("epubcfi("+base+",/3:6,/2/2/1:0)",b.text));
+        assertEquals(-1,b.positions.resolve("epubcfi("+base+",/1:0,/3:999)",b.text));
+        for (int i=0;i<b.text.length();i++) assertEquals("at "+i,i,b.positions.resolve(b.positions.encode(i,b.text),b.text));
     }
 
     @Test public void rejectsWrongOrEmptyBooks() {
@@ -100,6 +114,37 @@ public class LegacyTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         assertThrows(IOException.class, () -> Api.copy(new ByteArrayInputStream(source), out, 8192));
         assertEquals(8192, out.size());
+    }
+
+    @Test public void nativeRefreshRotatesInMemoryAcrossCatalogAndSync() throws Exception {
+        MockWebServer server = new MockWebServer();
+        server.enqueue(new MockResponse().setBody("{\"accessToken\":\"old\",\"refreshToken\":\"one\",\"user\":{\"id\":7}}"));
+        for (String pair : new String[]{"two","three"}) {
+            server.enqueue(new MockResponse().setResponseCode(401));
+            server.enqueue(new MockResponse().setBody("{\"accessToken\":\"access-"+pair+"\",\"refreshToken\":\""+pair+"\"}"));
+            server.enqueue(new MockResponse().setBody(pair.equals("two") ? "[]" : "{\"items\":[]}"));
+        }
+        server.enqueue(new MockResponse().setResponseCode(401));
+        server.enqueue(new MockResponse().setResponseCode(503));
+        server.start();
+        try {
+            Api api=new Api("127.0.0.1:"+server.getPort()+"/proxy");
+            api.login("demo","demo");
+            api.libraries();
+            api.readingProgress(42);
+            assertTrue(assertThrows(IOException.class,api::libraries).getMessage().contains("503"));
+            assertTrue(server.takeRequest().getBody().readUtf8().contains("\"clientKind\":\"native\""));
+            for (String previous : new String[]{"one","two","three"}) {
+                server.takeRequest();
+                RecordedRequest r=server.takeRequest();
+                assertEquals("/proxy/api/v1/auth/refresh",r.getPath());
+                assertNull(r.getHeader("Authorization"));
+                assertNull(r.getHeader("Cookie"));
+                assertEquals("{\"refreshToken\":\""+previous+"\"}",r.getBody().readUtf8());
+                if (!previous.equals("three")) assertEquals(previous.equals("one") ? "Bearer access-two" : "Bearer access-three",
+                        server.takeRequest().getHeader("Authorization"));
+            }
+        } finally { server.shutdown(); }
     }
 
     @Test public void sessionRefreshCatalogDownloadAndReadOnlyProgress() throws Exception {

@@ -15,6 +15,7 @@ final class Api {
     static final int BOOK_LIMIT = 16 * 1024 * 1024;
     final String base;
     private volatile String token;
+    private volatile String refreshToken;
     private final Object refreshLock = new Object();
     private KitKatTls kitKatTls;
     private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER);
@@ -25,10 +26,35 @@ final class Api {
     }
 
     JSONObject login(String user, String password) throws Exception {
-        JSONObject r = object(call("POST", "auth/login", new JSONObject().put("username", user).put("password", password), false, false));
-        token = r.getString("accessToken");
+        JSONObject credentials = new JSONObject().put("username", user).put("password", password)
+                .put("clientKind", "native").put("deviceLabel", "BookOrbit Legacy");
+        JSONObject r = object(call("POST", "auth/login", credentials, false, false));
+        acceptTokens(r);
         userId = r.getJSONObject("user").getInt("id");
         return r;
+    }
+
+    private void acceptTokens(JSONObject response) throws Exception {
+        String access = response.getString("accessToken");
+        String next = response.isNull("refreshToken") ? null : response.getString("refreshToken");
+        if (access.isEmpty() || (next != null && next.isEmpty()) || (refreshToken != null && next == null))
+            throw new IOException("BookOrbit не вернул токены для продления входа.");
+        refreshToken = next;
+        token = access;
+    }
+
+    private void refresh(String expired) throws Exception {
+        synchronized (refreshLock) {
+            if (!Objects.equals(expired, token)) return;
+            JSONObject input = new JSONObject();
+            if (refreshToken != null) input.put("refreshToken", refreshToken);
+            try {
+                acceptTokens(object(request("POST", "auth/refresh", input, false, JSON)));
+            } catch (HttpError refused) {
+                if (refused.code != 401 && refused.code != 403) throw refused;
+                throw new IOException("Сервер отклонил продление сеанса. Войди снова через «Другое подключение».", refused);
+            }
+        }
     }
 
     JSONArray libraries() throws Exception {
@@ -167,15 +193,7 @@ final class Api {
             return request(method, path, body, auth, reader);
         } catch (HttpError e) {
             if (e.code == 401 && auth && retry) {
-                try {
-                    synchronized (refreshLock) {
-                        if (Objects.equals(originalToken, token))
-                            token = object(request("POST", "auth/refresh", new JSONObject(), false, JSON)).getString("accessToken");
-                    }
-                } catch (Exception ex) {
-                    if (ex.getCause() instanceof javax.net.ssl.SSLException) throw ex;
-                    throw new IOException("Сессия истекла. Войди снова (меню подключения).", ex);
-                }
+                refresh(originalToken);
                 return request(method, path, body, true, reader);
             }
             throw e;
@@ -227,7 +245,12 @@ final class Api {
             c.setRequestMethod(method);
             c.setRequestProperty("Accept", "*/*");
             if (auth && token != null) c.setRequestProperty("Authorization", "Bearer " + token);
-            for (Map.Entry<String, List<String>> h : cookies.get(uri, Collections.<String, List<String>>emptyMap()).entrySet()) for (String v : h.getValue()) c.addRequestProperty(h.getKey(), v);
+            // Older servers can still issue a cookie instead of native credentials.
+            boolean cookieAuth = refreshToken == null && path.startsWith("auth/");
+            if (cookieAuth) {
+                for (Map.Entry<String,List<String>> h : cookies.get(uri, Collections.<String,List<String>>emptyMap()).entrySet())
+                    for (String v : h.getValue()) c.addRequestProperty(h.getKey(), v);
+            }
             if (body != null) {
                 byte[] b = body.toString().getBytes("UTF-8");
                 c.setDoOutput(true);
@@ -241,7 +264,7 @@ final class Api {
                 }
             }
             int code = c.getResponseCode();
-            cookies.put(uri, c.getHeaderFields());
+            if (cookieAuth && code >= 200 && code < 300) cookies.put(uri, c.getHeaderFields());
             if (code < 200 || code >= 300) throw new HttpError(code, method, path);
             if (path.endsWith("/sessions") && code != 204) throw new HttpError(code, method, path);
             boolean book = path.endsWith("/download") || path.endsWith("/serve");

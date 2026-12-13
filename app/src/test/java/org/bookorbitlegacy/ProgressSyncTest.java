@@ -52,6 +52,18 @@ public class ProgressSyncTest {
         return ProgressSync.prepare(api,42,book,4,null);
     }
 
+    @Test public void nativeInlinePositionCanStartAutomaticSession() throws Exception {
+        String xml="<FictionBook><body><section><p>One <emphasis>two</emphasis> three</p></section></body></FictionBook>";
+        Fb2 styled=Fb2.parse(new ByteArrayInputStream(xml.getBytes("UTF-8")),new KXmlParser());
+        String inline="epubcfi(/6/2!/4/2/2/2/1:1)";
+        get(entry(OLD,inline,20));
+        ProgressSync.Session session=new ProgressSync.Session(api,42,styled,null);
+        assertEquals(inline,session.position().getString("cfi"));
+        get(entry(OLD,"epubcfi(/6/2!/4/2/2/8/1:1)",20));
+        assertThrows(IOException.class,()->new ProgressSync.Session(api,42,styled,null));
+        assertEquals(2,server.getRequestCount());
+    }
+
     @Test public void onlyConfirmWritesAndUsesNewerTextRevision() throws Exception {
         JSONObject old = entry(NEW,FIRST,12).put("updatedAt", OLD);
         get(old);

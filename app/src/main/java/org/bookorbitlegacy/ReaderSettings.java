@@ -184,6 +184,7 @@ final class ReaderSettings {
             LinearLayout alignment = row();
             choices(alignment,new String[]{"По ширине","По левому краю"},draft.justify ? 0 : 1,v -> draft.justify = v==0);
             controls.addView(alignment);
+            option("Переносы русских слов",draft.hyphenate,v -> { draft.hyphenate = v==1; updateSample(); });
             slider("Отступ первой строки"," dp",0,36,2,draft.indent,v -> draft.indent = v);
             slider("Размер шрифта"," sp",14,40,1,draft.font,v -> draft.font = v);
             slider("Межстрочный интервал"," %",100,180,5,draft.spacing,v -> draft.spacing = v);
@@ -229,6 +230,9 @@ final class ReaderSettings {
 
     private void updateSample() {
         CharSequence value=ReaderStyle.format(SAMPLE,0,SAMPLE.length(),dp(draft.indent));
+        int width=sample.getWidth()-preview.getPaddingLeft()-preview.getPaddingRight();
+        if (width>0 && draft.hyphenate) value=new Hyphens(value,preview.getPaint(),width,
+                preview.getLineSpacingMultiplier(),preview.getLineSpacingExtra(),true,true).layout.getText();
         preview.setText(draft.justify ? Prose.align(preview,value,sample.getWidth(),false) : value);
         sample.scrollTo(0,0);
     }

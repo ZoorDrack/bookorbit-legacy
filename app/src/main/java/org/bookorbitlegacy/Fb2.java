@@ -107,7 +107,7 @@ final class Fb2 {
                     if (raw == null) throw new IOException("Неизвестная XML-сущность в FB2");
                     if (raw.length() > LIMIT) throw tooLarge();
                     String value = SPACE.matcher(raw).replaceAll(" ");
-                    if (event == XmlPullParser.CDSECT || !value.equals(raw)) positions.normalizedText();
+                    positions.text(depth,text.length(),raw,value);
                     if (value.length() > LIMIT - text.length()) throw tooLarge();
                     text.append(value);
                     if (!hasText && !value.trim().isEmpty()) hasText = true;
@@ -121,7 +121,6 @@ final class Fb2 {
                 markup.end(depth,text.length());
                 if ("section".equals(p.getName())) sections--;
                 if ("a".equals(p.getName())) notes.end(depth, text.length());
-                positions.endTag(depth, text.length());
                 if (depth == paragraph) {
                     newline(text);
                     paragraph = -1;

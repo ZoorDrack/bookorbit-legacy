@@ -1,7 +1,6 @@
 package org.bookorbitlegacy;
 
 import android.text.Layout;
-import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.widget.TextView;
 
@@ -15,6 +14,9 @@ final class PageFlow {
     private final TextPaint paint;
     private final float multiplier, extra;
     private final int[] edges = new int[258];
+    private final int[][] breaks = new int[edges.length][];
+    private final boolean hyphenate;
+    private int[] measured;
     private int first, current, last;
 
     PageFlow(String source, int anchor, TextView view, int viewportWidth, int viewportHeight) {
@@ -27,6 +29,12 @@ final class PageFlow {
 
     PageFlow(String source, int anchor, TextView view, int viewportWidth, int viewportHeight, int indent,
              BookLayout formatted) {
+        this(source,anchor,view,viewportWidth,viewportHeight,indent,formatted,true);
+    }
+
+    PageFlow(String source,int anchor,TextView view,int viewportWidth,int viewportHeight,int indent,
+             BookLayout formatted,boolean hyphenate) {
+        this.hyphenate=hyphenate;
         this.formatted = formatted;
         this.length = formatted == null ? source.length() : formatted.pictures.length(source);
         this.indent = indent;
@@ -42,8 +50,10 @@ final class PageFlow {
         if (at == length) at = previous(at);
         edges[current] = at;
         edges[last] = next(at);
+        breaks[current]=measured;
     }
 
+    int[] cuts() { return breaks[current]; }
     int start() { return edges[current]; }
     int end() { return edges[current+1]; }
 
@@ -60,11 +70,13 @@ final class PageFlow {
             if (current + 1 == last) {
                 if (last == edges.length-1) {
                     System.arraycopy(edges, 1, edges, 0, last);
+                    System.arraycopy(breaks, 1, breaks, 0, last);
                     first = Math.max(0, first - 1);
                     current--;
                     last--;
                 }
                 edges[last+1] = next(end());
+                breaks[last]=measured;
                 last++;
             }
             current++;
@@ -73,11 +85,13 @@ final class PageFlow {
             if (current == first) {
                 if (first == 0) {
                     System.arraycopy(edges, 0, edges, 1, edges.length-1);
+                    System.arraycopy(breaks, 0, breaks, 1, breaks.length-1);
                     last = Math.min(edges.length-1, last + 1);
                     current++;
                     first++;
                 }
                 edges[first-1] = previous(start());
+                breaks[first-1]=measured;
                 first--;
             }
             current--;
@@ -98,41 +112,56 @@ final class PageFlow {
     }
 
     private Layout measure(int from, int to) {
-        return new StaticLayout(format(from, to), paint, width,
-                Layout.Alignment.ALIGN_NORMAL, multiplier, extra, false);
+        Hyphens result=new Hyphens(format(from,to),paint,width,multiplier,extra,false,hyphenate);
+        measured=result.cuts;
+        return result.layout;
+    }
+
+    // Use the entire FB2 title as one boundary, not the individual title paragraphs.
+    private int chapterEdge(int at,boolean forward) {
+        if (formatted==null) return forward ? length : 0;
+        Fb2 book=formatted.book;
+        int index=ReadingPlace.chapter(book.chapters,book.pictures.source(at));
+        if (forward) index++;
+        if (index<0) return 0;
+        if (index>=book.chapters.size()) return length;
+        return book.pictures.visual(book.chapters.get(index).offset);
     }
 
     private int next(int from) {
-        int size = 1024;
+        int size=1024, limit=chapterEdge(from,true);
         while (true) {
-            int to = boundary(Math.min(length, from + size));
-            Layout layout = measure(from, to);
-            int lines = layout.getLineCount();
-            int fit = 0;
-            while (fit < lines && layout.getLineBottom(fit) <= height) fit++;
-            if (fit < lines || to == length || size == LIMIT) {
-                // Don't use a partial last line at the look-ahead limit.
-                if (fit == lines && to < length && fit > 1) fit--;
-                int stop = boundary(from + layout.getLineEnd(Math.max(0, fit-1)));
-                return stop > from ? stop : from + (from+1<length && Fb2Positions.isLowSurrogate(character(from+1)) ? 2 : 1);
+            int to=boundary(Math.min(limit,from+size));
+            Layout layout=measure(from,to);
+            int lines=layout.getLineCount(),fit=0;
+            while (fit<lines && layout.getLineBottom(fit)<=height) fit++;
+            if (fit<lines || to==limit || size==LIMIT) {
+                if (fit==lines && to<limit && fit>1) fit--;
+                int lineEnd=layout.getLineEnd(Math.max(0,fit-1));
+                int stop=boundary(from+Hyphens.original(measured,lineEnd));
+                if (stop<=from) stop=from+(from+1<length && Fb2Positions.isLowSurrogate(character(from+1)) ? 2 : 1);
+                measured=Hyphens.slice(measured,0,stop-from);
+                return stop;
             }
-            size = Math.min(size * 2, LIMIT);
+            size=Math.min(size*2,LIMIT);
         }
     }
 
     private int previous(int to) {
-        int size = 1024;
-        int visibleEnd = to > 0 && character(to-1) == '\n' ? to-1 : to;
+        int size=1024, limit=chapterEdge(to-1,false);
+        int visibleEnd=character(to-1)=='\n' ? to-1 : to;
         while (true) {
-            int from = boundary(Math.max(0, visibleEnd - size));
-            Layout layout = measure(from, visibleEnd);
-            int line = layout.getLineCount()-1;
-            while (line > 0 && layout.getHeight() - layout.getLineTop(line-1) <= height) line--;
-            if (line > 0 || from == 0 || size == LIMIT) {
-                int start = boundary(from + layout.getLineStart(line));
-                return start < to ? start : boundary(to-1);
+            int from=boundary(Math.max(limit,visibleEnd-size));
+            Layout layout=measure(from,visibleEnd);
+            int line=layout.getLineCount()-1;
+            while (line>0 && layout.getHeight()-layout.getLineTop(line-1)<=height) line--;
+            if (line>0 || from==limit || size==LIMIT) {
+                int start=boundary(from+Hyphens.original(measured,layout.getLineStart(line)));
+                if (start>=to) start=boundary(to-1);
+                measured=Hyphens.slice(measured,start-from,visibleEnd-from);
+                return start;
             }
-            size = Math.min(size * 2, LIMIT);
+            size=Math.min(size*2,LIMIT);
         }
     }
 }

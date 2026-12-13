@@ -278,7 +278,7 @@ public final class MainActivity extends Activity {
         items.add(new ShelfView.Entry(LoginSymbol.DOWNLOAD, "Скачанные книги", "Чтение без сети", "", ready(this::offline)));
         items.add(new ShelfView.Entry(LoginSymbol.SWITCH, "Другое подключение", "Сменить сервер или пользователя", "", ready(this::loginScreen)));
         ShelfView menu = new ShelfView(this, "Главное меню", api.base, null, null, "", 0, null, items, "");
-        menu.footer("BookOrbit Legacy 0.0.17" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
+        menu.footer("BookOrbit Legacy 0.0.18" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
         showShelf("home", menu);
     }
 
@@ -954,7 +954,7 @@ public final class MainActivity extends Activity {
         visualStart=pages.start();
         offset=book.pictures.source(visualStart);
         pictures.viewport(text::invalidate);
-        pane.display(book, navigation.highlight(pages.displayed(), visualStart, style.theme == ReaderStyle.NIGHT),visualStart);
+        pane.display(book, navigation.highlight(pages.displayed(), visualStart, style.theme == ReaderStyle.NIGHT),visualStart,pages.cuts());
         scroll.scrollTo(0, 0);
         persistOffset();
         updateIndicator();
@@ -971,7 +971,7 @@ public final class MainActivity extends Activity {
                 int anchor=visualStart>=0 && book.pictures.source(visualStart)==offset ?
                         visualStart : book.pictures.visual(offset);
                 pages = new PageFlow(book.text, anchor, text, target.getWidth(), target.getHeight(), dp(style.indent),
-                        bookLayout(target.getWidth(),target.getHeight()));
+                        bookLayout(target.getWidth(),target.getHeight()),style.hyphenate);
                 showPage();
                 restoring = false;
                 return false;
@@ -1020,7 +1020,7 @@ public final class MainActivity extends Activity {
                 if (render != renderId || scroll != active || !"reader".equals(screen)) return true;
                 if (tv.getLayout() != null) {
                     int visual=visualStart>=0 && book.pictures.source(visualStart)==wanted ? visualStart : book.pictures.visual(wanted);
-                    int within = Math.max(0, Math.min(tv.length(), visual - from));
+                    int within = Math.max(0, Math.min(tv.length(), pane.shown(visual - from)));
                     int line = tv.getLayout().getLineForOffset(within);
                     active.scrollTo(0, tail ? tv.getHeight()
                             : tv.getLayout().getLineTop(line) + tv.getTotalPaddingTop());
@@ -1042,7 +1042,7 @@ public final class MainActivity extends Activity {
         if (scroll == null || text == null || text.getLayout() == null) return offset;
         int y = Math.max(0, scroll.getScrollY() - text.getTotalPaddingTop());
         int line = text.getLayout().getLineForVertical(y);
-        visualStart=book.pictures.visual(chunkStart)+text.getLayout().getLineStart(line);
+        visualStart=book.pictures.visual(chunkStart)+pane.original(text.getLayout().getLineStart(line));
         return clamp(book.pictures.source(visualStart));
     }
 

@@ -16,6 +16,10 @@ final class NoteMarkers extends FrameLayout {
     private final Open open;
     private Fb2 book;
     private int start;
+    int[] cuts=Hyphens.NONE;
+    private int shown(int offset,boolean after) {
+        return Hyphens.shown(cuts,book.pictures.visual(offset,after)-start);
+    }
     private Layout lastLayout;
     private int lastScroll, lastHeight;
     private final int extra;
@@ -77,14 +81,14 @@ final class NoteMarkers extends FrameLayout {
         int first = layout.getLineForVertical(Math.max(0, -origin));
         int last = layout.getLineForVertical(Math.max(0, h-1-origin));
         int used = 0;
-        for (int i=book.notes.firstOverlapping(book.pictures.source(start+layout.getLineStart(first))); i<book.notes.links.size(); i++) {
+        for (int i=book.notes.firstOverlapping(book.pictures.source(start+Hyphens.original(cuts,layout.getLineStart(first)))); i<book.notes.links.size(); i++) {
             Fb2Notes.Link link = book.notes.links.get(i);
-            if (book.pictures.visual(link.start,true) >= start + layout.getLineEnd(last)) break;
+            if (shown(link.start,true) >= layout.getLineEnd(last)) break;
             if (!link.visible()) continue;
-            for (int line=Math.max(first,layout.getLineForOffset(Math.max(0,book.pictures.visual(link.start,true)-start)));
-                    line<=last && layout.getLineStart(line)<book.pictures.visual(link.end)-start; line++) {
-                int a = Math.max(layout.getLineStart(line), book.pictures.visual(link.start,true)-start);
-                int b = Math.min(layout.getLineEnd(line), book.pictures.visual(link.end)-start);
+            for (int line=Math.max(first,layout.getLineForOffset(Math.max(0,shown(link.start,true))));
+                    line<=last && layout.getLineStart(line)<shown(link.end,false); line++) {
+                int a = Math.max(layout.getLineStart(line), shown(link.start,true));
+                int b = Math.min(layout.getLineEnd(line), shown(link.end,false));
                 if (b <= a) continue;
                 float x1 = layout.getPrimaryHorizontal(a);
                 float x2 = b == layout.getLineEnd(line) ? layout.getLineRight(line) : layout.getPrimaryHorizontal(b);

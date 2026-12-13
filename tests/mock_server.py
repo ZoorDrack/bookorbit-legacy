@@ -76,6 +76,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             body = {}
         if path == 'auth/login' and self.command == 'POST':
+            if isinstance(body, dict) and body.get('clientKind') == 'native':
+                body.pop('clientKind')
+                body.pop('deviceLabel', None)
             if body != {'username': 'demo', 'password': 'demo'}:
                 return self.respond({'message': 'Unauthorized'}, 401)
             return self.respond({'accessToken': 'demo-test-token', 'user': {'id': 1, 'username': 'demo'}})

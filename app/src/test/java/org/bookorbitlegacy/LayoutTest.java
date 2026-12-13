@@ -59,7 +59,9 @@ public class LayoutTest {
         }
         int at=b.text.indexOf("После рисунка");
         assertEquals(at,b.positions.resolve(b.positions.encode(at,b.text),b.text));
-        assertNull(b.positions.encode(b.text.indexOf("На карте"),b.text));
+        int before=b.text.indexOf("На карте"), after=b.text.indexOf("отмечен");
+        assertEquals(before,b.positions.resolve(b.positions.encode(before,b.text),b.text));
+        assertEquals("epubcfi(/6/2!/4/2/8/3:1)",b.positions.encode(after,b.text));
         int hit=Navigation.find(b.text,"плескалась",0).get(0);
         assertTrue(display.startsWith("плескалась",pics.visual(hit,true)));
     }
