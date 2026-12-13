@@ -27,8 +27,10 @@ final class Fb2 {
     final String text, revision;
     final List<Chapter> chapters;
     final Fb2Positions positions;
+    final Fb2Notes notes;
 
-    private Fb2(String text, List<Chapter> chapters, Fb2Positions positions) {
+    private Fb2(String text, List<Chapter> chapters, Fb2Positions positions, Fb2Notes notes) {
+        this.notes = notes;
         this.text = text;
         this.revision = Navigation.revision(text);
         this.chapters = chapters;
@@ -50,6 +52,7 @@ final class Fb2 {
         StringBuilder text = new StringBuilder();
         List<Chapter> chapters = new ArrayList<>();
         Fb2Positions positions = new Fb2Positions();
+        Fb2Notes notes = new Fb2Notes();
         int body = -1, title = -1, titleOffset = 0, paragraph = -1;
         int sections = 0, level = 0;
         boolean hasText = false, complete = false;
@@ -79,6 +82,7 @@ final class Fb2 {
                     paragraph = depth;
                 }
                 if ("empty-line".equals(tag)) text.append('\n');
+                if ("a".equals(tag)) notes.start(p, text.length());
                 String prefix = p.getPrefix();
                 positions.startTag(depth, tag, text.length(), prefix != null && !prefix.isEmpty(), p.getAttributeValue("", "id"));
             } else if (event == XmlPullParser.TEXT || event == XmlPullParser.CDSECT
@@ -98,6 +102,7 @@ final class Fb2 {
                 }
             } else if (event == XmlPullParser.END_TAG && body >= 0) {
                 if ("section".equals(p.getName())) sections--;
+                if ("a".equals(p.getName())) notes.end(depth, text.length());
                 positions.endTag(depth, text.length());
                 if (depth == paragraph) {
                     newline(text);
@@ -118,14 +123,15 @@ final class Fb2 {
             if (text.length() > LIMIT) throw tooLarge();
         }
         if (!complete || !hasText) throw new IOException("В FB2 не найден текст основной части");
-        return new Fb2(text.toString(), chapters, positions);
+        notes.readBodies(p);
+        return new Fb2(text.toString(), chapters, positions, notes);
     }
 
     private static IOException tooLarge() {
         return new IOException("Слишком много текста для этого устройства");
     }
 
-    private static boolean isParagraph(String s) {
+    static boolean isParagraph(String s) {
         return "p".equals(s) || "v".equals(s) || "subtitle".equals(s) || "text-author".equals(s)
                 || "date".equals(s) || "td".equals(s) || "th".equals(s);
     }

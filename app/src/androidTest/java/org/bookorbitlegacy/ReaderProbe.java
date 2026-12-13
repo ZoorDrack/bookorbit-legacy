@@ -99,6 +99,7 @@ final class ReaderProbe {
                     public void bookmarks() {}
                     public void search() {}
                     public void seek(int at) {}
+                    public void readNote(Fb2Notes.Link link, int bottom) {}
                     public void appearance() {}
                     public void sync() {}
                     public void move(int direction) {}
@@ -148,6 +149,127 @@ final class ReaderProbe {
                 }
             }
         }
+    }
+
+    private void pointer(View target, float x, float y, float endY) {
+        long now = SystemClock.uptimeMillis();
+        for (int step=0; step<3; step++) {
+            MotionEvent event = MotionEvent.obtain(now,now+step*30,step==0 ? MotionEvent.ACTION_DOWN :
+                    step==1 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_UP,x,y+(endY-y)*step/2f,0);
+            target.dispatchTouchEvent(event);
+            event.recycle();
+        }
+    }
+
+    private void marker(String number) {
+        await("marker " + number, () -> {
+            View button = find(pane,"Открыть сноску " + number);
+            if (button == null || button.getWidth() == 0 || !activity.hasWindowFocus()) return false;
+            android.graphics.Rect area = new android.graphics.Rect(0,0,button.getWidth(),button.getHeight());
+            pane.offsetDescendantRectToMyCoords(button,area);
+            pointer(pane,area.centerX(),area.centerY(),area.centerY());
+            return true;
+        });
+        test.waitForIdleSync();
+    }
+
+    private ScrollView noteText() { return (ScrollView)find(pane,"Текст сноски"); }
+
+    void checkNotes() throws Exception {
+        Context app = test.getTargetContext();
+        File dir = new File(app.getFilesDir(),"notes");
+        if (!dir.mkdirs() && !dir.isDirectory()) throw new AssertionError("Notes directory");
+        try (java.io.InputStream in = test.getContext().getAssets().open("test-notes.fb2");
+             java.io.OutputStream out = new java.io.FileOutputStream(new File(dir,"57.fb2"))) {
+            Api.copy(in,out,Api.BOOK_LIMIT);
+        }
+        SharedPreferences prefs = app.getSharedPreferences("legacy",Context.MODE_PRIVATE);
+        String key = "notes_57_offset";
+        if (!prefs.edit().putString("scope","notes").putInt(key,0).putInt("font",20).putInt("theme",ReaderStyle.NIGHT)
+                .putBoolean("volume",true).putBoolean("pages",true).putBoolean("pageHint",true)
+                .putBoolean("notes_readingTime",false).commit()) throw new AssertionError("Notes state");
+        activity = (MainActivity)test.startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        await("notes home", () -> button((ViewGroup)((ScrollView)page()).getChildAt(0),"Скачанные книги").performClick());
+        selectFirst("notes book");
+        await("notes loaded", () -> {
+            if (!(page() instanceof ReaderPane)) return false;
+            pane = (ReaderPane)page();
+            return pane.text.length()>0 && pane.getHeight()>pane.getWidth();
+        });
+        test.waitForIdleSync();
+        String original = pane.text.getText().toString();
+        marker("1");
+        await("short footnote", () -> {
+            ScrollView note = noteText();
+            if (note == null || note.getHeight()==0) return false;
+            TextView value = (TextView)note.getChildAt(0);
+            if (note.canScrollVertically(1) || !value.getText().toString().contains("Короткое пояснение")
+                    || value.getCurrentTextColor()!=pane.text.getCurrentTextColor())
+                throw new AssertionError("Short note content or color");
+            return find(pane,"Закрыть примечание").performClick();
+        });
+        marker("2");
+        await("long footnote", () -> {
+            ScrollView note = noteText();
+            if (note==null || !note.canScrollVertically(1)) return false;
+            if (note.getHeight()>pane.getHeight()/2) throw new AssertionError("Sheet too tall");
+            View header = find(pane,"Развернуть сноску");
+            pointer(header,10,header.getHeight(),-header.getHeight());
+            return true;
+        });
+        await("expanded", () -> {
+            ScrollView note = noteText();
+            if (note.getHeight()<=pane.getHeight()/2) return false;
+            note.scrollTo(0,note.getHeight()*2);
+            if (note.getScrollY()==0) throw new AssertionError("Note cannot scroll");
+            activity.onKeyDown(KeyEvent.KEYCODE_VOLUME_DOWN,new KeyEvent(0,KeyEvent.KEYCODE_VOLUME_DOWN));
+            activity.onKeyUp(KeyEvent.KEYCODE_VOLUME_DOWN,new KeyEvent(1,KeyEvent.KEYCODE_VOLUME_DOWN));
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+            return true;
+        });
+        await("rotate note", () -> pane.getWidth()>pane.getHeight() && pane.showingNote()
+                && noteText().getScrollY()>0 && prefs.getInt(key,-1)==0);
+        test.waitForIdleSync();
+        test.runOnMainSync(() -> {
+            activity.onBackPressed();
+            if (pane.showingNote() || page()!=pane || prefs.getInt(key,-1)!=0) throw new AssertionError("Back skipped note");
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        });
+        await("restore after rotation", () -> pane.getHeight()>pane.getWidth() && original.contentEquals(pane.text.getText()));
+        marker("1");
+        await("outside tap", () -> {
+            if (!pane.showingNote()) return false;
+            pointer(pane,10,10,10);
+            return !pane.showingNote();
+        });
+        marker("2");
+        await("drag down", () -> {
+            View header = find(pane,"Развернуть сноску");
+            if (header==null || header.getHeight()==0) return false;
+            pointer(header,10,0,header.getHeight()*2);
+            return !pane.showingNote();
+        });
+        marker("3");
+        await("unavailable marker", () -> !pane.isOpen() && !pane.showingNote()
+                && original.contentEquals(pane.text.getText()) && prefs.getInt(key,-1)==0);
+        test.runOnMainSync(() -> activity.onBackPressed());
+        prefs.edit().putBoolean("pages",false).apply();
+        selectFirst("reopen scrolling notes");
+        await("scrolling mode", () -> {
+            if (!(page() instanceof ReaderPane)) return false;
+            pane = (ReaderPane)page();
+            return pane.text.length()==9000;
+        });
+        test.waitForIdleSync();
+        marker("1");
+        await("note while scrolling", () -> {
+            if (!pane.showingNote()) return false;
+            activity.onBackPressed();
+            return pane.scroll.getScrollY()==0 && prefs.getInt(key,-1)==0;
+        });
+        test.runOnMainSync(() -> activity.finish());
+        test.waitForIdleSync();
+        prefs.edit().putInt("theme",ReaderStyle.PAPER).putInt("font",22).putBoolean("volume",false).commit();
     }
 
     void check(File sample, Fb2 demoBook) throws Exception {

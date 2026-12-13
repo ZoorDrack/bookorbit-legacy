@@ -9,7 +9,7 @@ final class Navigation {
     static final int BATCH = 40, LABEL_LIMIT = 80, QUERY_LIMIT = 128;
 
     // Fingerprint the exact text that offsets address, including paragraph breaks.
-    // Called on the parsing thread, even when /serve stops at the end of the first body.
+    // Called on the parsing thread, independent of any additional bodies.
     static String revision(String text) {
         MessageDigest hash;
         try {

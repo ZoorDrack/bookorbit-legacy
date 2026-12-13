@@ -46,6 +46,20 @@ public class AccessTest {
         assertEquals("Bearer mock", inline.getHeader("Authorization"));
     }
 
+    @Test public void inlineNotesDoNotCreateCacheOrRequestExtraResources() throws Exception {
+        String xml = XML.replace("Первая строка","<a type='note' href='#n'>1</a>")
+                .replace("</FictionBook>","<body name='notes'><section id='n'><p>Примечание</p></section></body></FictionBook>");
+        server.enqueue(new MockResponse().setResponseCode(403));
+        server.enqueue(new MockResponse().setChunkedBody(xml,9));
+        Api.Reading result = api.openFb2(42,file,new KXmlParser());
+        assertTrue(result.onlineOnly);
+        assertEquals("Примечание",result.book.notes.links.get(0).target.text());
+        assertEquals(0,cache.getRoot().list().length);
+        assertEquals(3,server.getRequestCount());
+        assertEquals("GET",server.takeRequest().getMethod());
+        assertEquals("GET",server.takeRequest().getMethod());
+    }
+
     @Test public void deniedBothWaysLeavesNothingOnDisk() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(403));
         server.enqueue(new MockResponse().setResponseCode(403));

@@ -5,6 +5,7 @@ export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/c
 fixture="$(mktemp -d)"
 assets=app/src/androidTest/assets
 mkdir -p "$assets"
+cp tests/test-notes.fb2 "$assets/"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Legacy CI root' \
   -keyout "$fixture/ca.key" -out "$assets/probe-ca.pem" 2>/dev/null
 openssl req -new -newkey rsa:2048 -nodes -subj '/CN=reader.example.org' \

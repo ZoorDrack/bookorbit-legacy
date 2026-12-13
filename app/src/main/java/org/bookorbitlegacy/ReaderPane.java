@@ -17,6 +17,7 @@ final class ReaderPane extends FrameLayout {
         void bookmarks();
         void search();
         void seek(int at);
+        void readNote(Fb2Notes.Link link, int bottom);
         void appearance();
         void sync();
         void move(int direction);
@@ -39,6 +40,9 @@ final class ReaderPane extends FrameLayout {
     private boolean open, paged, mirror;
     private final ReaderStyle style;
     private final TextView lightLevel;
+    private final LinearLayout paper;
+    private final NoteMarkers markers;
+    private NoteSheet sheet;
     final ScrollView scroll;
     final TextView text;
 
@@ -50,7 +54,7 @@ final class ReaderPane extends FrameLayout {
         boolean night = style.theme == ReaderStyle.NIGHT;
         bar = night ? 0xff242828 : 0xff203c38;
         setBackgroundColor(style.paper());
-        LinearLayout paper = column();
+        paper = column();
         addView(paper, new LayoutParams(-1, -1));
         scroll = new ReadingScroll(context);
         scroll.setOverScrollMode(OVER_SCROLL_NEVER);
@@ -70,6 +74,8 @@ final class ReaderPane extends FrameLayout {
         footer.setVisibility(style.status ? VISIBLE : GONE);
         paper.addView(footer, new LinearLayout.LayoutParams(-1, -2));
 
+        markers = new NoteMarkers(text,scroll,actions::readNote);
+        addView(markers,new LayoutParams(-1,-1));
         top = row();
         top.setBackgroundColor(bar);
         top.setClickable(true);
@@ -154,6 +160,33 @@ final class ReaderPane extends FrameLayout {
         panels(false);
     }
 
+    void display(Fb2 book, CharSequence shown, int start) {
+        text.setText(markers.format(book,shown,start,style.theme==ReaderStyle.NIGHT));
+    }
+
+    boolean showingNote() { return sheet != null; }
+
+    void note(String label, String value, int markerBottom) {
+        if (sheet != null) return;
+        panels(false);
+        sheet = new NoteSheet(getContext(),style,paper,markerBottom,label,value,this::closeNote);
+        paper.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        markers.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        addView(sheet,new LayoutParams(-1,-1));
+        sheet.requestFocus();
+        sheet.announceForAccessibility("Сноска " + label);
+    }
+
+    void closeNote() {
+        if (sheet == null) return;
+        removeView(sheet);
+        sheet = null;
+        paper.setTranslationY(0);
+        paper.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        markers.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        requestFocus();
+    }
+
     void pages(boolean enabled, boolean mirrored) {
         paged = enabled;
         mirror = mirrored;
@@ -205,7 +238,7 @@ final class ReaderPane extends FrameLayout {
     }
 
     boolean isOpen() { return open; }
-    void toggle() { panels(!open); }
+    void toggle() { if (sheet == null) panels(!open); }
     void panels(boolean visible) {
         open = visible;
         top.setVisibility(open ? VISIBLE : GONE);
@@ -367,6 +400,17 @@ final class ReaderPane extends FrameLayout {
                     actions.light(level, false);
                     lightLevel.setText("Яркость  " + level + "%");
                     lightLevel.setVisibility(VISIBLE);
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP && single && tap &&
+                    event.getEventTime()-event.getDownTime()<ViewConfiguration.getLongPressTimeout()
+                    && markers.tap(x,y)) {
+                if (!paged) {
+                    MotionEvent cancel = MotionEvent.obtain(event);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
                 }
                 return true;
             }

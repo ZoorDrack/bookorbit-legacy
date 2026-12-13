@@ -294,7 +294,7 @@ public final class MainActivity extends Activity {
         text = null;
         pane = null;
         reset("home");
-        heading("BookOrbit Legacy 0.0.11");
+        heading("BookOrbit Legacy 0.0.12");
         info(api == null ? "Сервер не подключён. Скачанные книги доступны без сети." : "Подключено: " + api.base);
         addButton(api == null ? "Подключиться к BookOrbit" : "Библиотеки", () -> {
             if (api == null) loginScreen(); else libraries();
@@ -693,7 +693,7 @@ public final class MainActivity extends Activity {
             if (!busy && event.getRepeatCount() == 0) pane.toggle();
             return true;
         }
-        if (pane != null && style.paged && style.volume && !pane.isOpen() && !busy
+        if (pane != null && style.paged && style.volume && !pane.showingNote() && !pane.isOpen() && !busy
                 && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
             volumeDown = code;
             if (event.getRepeatCount() == 0) moveWindow(code == KeyEvent.KEYCODE_VOLUME_DOWN ? 1 : -1);
@@ -733,11 +733,12 @@ public final class MainActivity extends Activity {
             @Override public void bookmarks() { navigation.bookmarks(offset); }
             @Override public void search() { navigation.search(); }
             @Override public void seek(int target) { jump(target); }
+            @Override public void readNote(Fb2Notes.Link link, int bottom) { openNote(link,bottom); }
             @Override public void appearance() { readerSettings(); }
             @Override public void sync() { comparePositions(); }
             @Override public void move(int direction) { moveWindow(direction); }
             @Override public void scrolled(ScrollView source) {
-                if (style.paged || scroll != source || restoring || pane == null) return;
+                if (style.paged || scroll != source || restoring || pane == null || pane.showingNote()) return;
                 int next = visibleOffset();
                 if (offset != next) {
                     offset = next;
@@ -775,6 +776,27 @@ public final class MainActivity extends Activity {
             message("Коснись центра, чтобы открыть меню. В конце текста проведи вверх ещё раз.");
             prefs.edit().putBoolean("readerHint", true).apply();
         }
+    }
+
+    private void openNote(Fb2Notes.Link link, int bottom) {
+        if (busy || restoring || pane == null || pane.showingNote()) return;
+        Fb2Notes.Target target = link.target;
+        String label = link.label(book.text);
+        if (target != null && target.deferred && !current.onlineOnly) {
+            ReaderPane owner = pane;
+            int id = current.fileId;
+            async("Открытие сноски…", () -> {
+                try { return Fb2Notes.fromCache(file(id),target.id,android.util.Xml.newPullParser()); }
+                catch (Exception unavailable) { return null; }
+            }, value -> {
+                if (pane == owner) showNote(label,value,bottom);
+            });
+        } else showNote(label, target == null ? null : target.text(), bottom);
+    }
+
+    private void showNote(String label, String value, int bottom) {
+        if (value == null) message("Сноска недоступна");
+        else pane.note(label,value,bottom);
     }
 
     private boolean autoEnabled() {
@@ -859,7 +881,7 @@ public final class MainActivity extends Activity {
     }
 
     private void moveWindow(int direction) {
-        if (restoring || busy) return;
+        if (restoring || busy || pane.showingNote()) return;
         if (style.paged) {
             if (pages == null) return;
             pane.panels(false);
@@ -893,7 +915,7 @@ public final class MainActivity extends Activity {
 
     private void showPage() {
         offset = pages.start();
-        text.setText(navigation.highlight(pages.displayed(), offset, style.theme == ReaderStyle.NIGHT));
+        pane.display(book, navigation.highlight(pages.displayed(), offset, style.theme == ReaderStyle.NIGHT),offset);
         scroll.scrollTo(0, 0);
         persistOffset();
         updateIndicator();
@@ -940,8 +962,8 @@ public final class MainActivity extends Activity {
         final int wanted = offset;
         final ScrollView active = scroll;
         final TextView tv = text;
-        tv.setText(navigation.highlight(ReaderStyle.format(book.text, chunkStart, chunkEnd, dp(style.indent)),
-                chunkStart, style.theme == ReaderStyle.NIGHT));
+        pane.display(book, navigation.highlight(ReaderStyle.format(book.text, chunkStart, chunkEnd, dp(style.indent)),
+                chunkStart, style.theme == ReaderStyle.NIGHT),chunkStart);
         updateIndicator();
         if (!tail) persistOffset();
         // A posted callback can run before the TextView has been measured on KitKat.
@@ -1163,7 +1185,8 @@ public final class MainActivity extends Activity {
     public void onBackPressed() {
         if (busy) return;
         if (pane != null) {
-            if (pane.isOpen()) pane.panels(false);
+            if (pane.showingNote()) pane.closeNote();
+            else if (pane.isOpen()) pane.panels(false);
             else closeBook();
         } else if ("catalog".equals(screen)) {
             libraries();
