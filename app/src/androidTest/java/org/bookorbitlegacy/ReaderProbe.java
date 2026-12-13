@@ -595,7 +595,7 @@ final class ReaderProbe {
         await("scrolling mode", () -> {
             if (!(page() instanceof ReaderPane)) return false;
             pane = (ReaderPane)page();
-            return pane.text.length()==9000;
+            return pane.original(pane.text.length())==9000 && unwrapped(pane).length()==9000;
         });
         test.waitForIdleSync();
         // The restored first line starts at getTotalPaddingTop(), not at pixel zero.

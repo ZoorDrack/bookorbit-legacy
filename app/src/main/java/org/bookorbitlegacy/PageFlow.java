@@ -158,6 +158,16 @@ final class PageFlow {
             if (line>0 || from==limit || size==LIMIT) {
                 int start=boundary(from+Hyphens.original(measured,layout.getLineStart(line)));
                 if (start>=to) start=boundary(to-1);
+                // A cold reverse turn from a bookmark can otherwise include only
+                // the last line of a heading above the following paragraph.
+                if (formatted!=null && start>limit) {
+                    Fb2 book=formatted.book;
+                    int index=ReadingPlace.chapter(book.chapters,book.pictures.source(start));
+                    if (index>=0) {
+                        int after=book.pictures.visual(book.chapters.get(index).headingEnd);
+                        if (start<after && after<to) start=after;
+                    }
+                }
                 measured=Hyphens.slice(measured,start-from,visibleEnd-from);
                 return start;
             }

@@ -13,11 +13,15 @@ final class Fb2 {
 
     static final class Chapter {
         final String title;
-        final int offset, level;
+        final int offset, level, headingEnd;
         Chapter(String title, int offset) {
             this(title, offset, 0);
         }
         Chapter(String title, int offset, int level) {
+            this(title,offset,level,offset);
+        }
+        Chapter(String title,int offset,int level,int headingEnd) {
+            this.headingEnd=headingEnd;
             this.level = level;
             this.title = title;
             this.offset = offset;
@@ -128,9 +132,10 @@ final class Fb2 {
                 }
                 if (depth == title) {
                     String name = titleText.toString().trim();
-                    if (!name.isEmpty() && chapters.size() < 3000) chapters.add(new Chapter(name, titleOffset, level));
                     title = -1;
                     newline(text);
+                    if (!name.isEmpty() && chapters.size() < 3000)
+                        chapters.add(new Chapter(name, titleOffset, level, text.length()));
                 }
                 if (depth == body) {
                     complete = true;
