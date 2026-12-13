@@ -42,6 +42,8 @@ public final class MainActivity extends Activity {
     private String positionKey;
     private ReaderStyle style;
     private PageFlow pages;
+    private PictureCache pictures;
+    private int visualStart = -1;
     private AutoSender sender;
     private boolean closing;
     private String autoStatus;
@@ -140,6 +142,7 @@ public final class MainActivity extends Activity {
         finishReading();
         if (sender != null) sender.stop();
         destroyed = true;
+        if (pictures!=null) pictures.close();
         if (loading != null) loading.dismiss();
         super.onDestroy();
     }
@@ -294,7 +297,7 @@ public final class MainActivity extends Activity {
         text = null;
         pane = null;
         reset("home");
-        heading("BookOrbit Legacy 0.0.12");
+        heading("BookOrbit Legacy 0.0.13");
         info(api == null ? "Сервер не подключён. Скачанные книги доступны без сети." : "Подключено: " + api.base);
         addButton(api == null ? "Подключиться к BookOrbit" : "Библиотеки", () -> {
             if (api == null) loginScreen(); else libraries();
@@ -639,6 +642,13 @@ public final class MainActivity extends Activity {
         current = o.record;
         if (current.onlineOnly) message("Книга открыта для чтения. Скачивание недоступно (HTTP 403).");
         book = o.book;
+        final int openedId=current.fileId;
+        final File localFile=current.onlineOnly ? null : new File(new File(getFilesDir(),scope),openedId+".fb2");
+        pictures=new PictureCache(localFile==null ? null : id -> {
+            try (InputStream input=new BufferedInputStream(new FileInputStream(localFile))) {
+                return Fb2Pictures.readOne(input,android.util.Xml.newPullParser(),id);
+            }
+        });
         positionKey = positionKey(o);
         String first = key(current.fileId, "firstText");
         if (!prefs.contains(first)) prefs.edit().putString(first, book.revision).apply();
@@ -656,6 +666,9 @@ public final class MainActivity extends Activity {
         });
         returnOffset = navigation.previous();
         offset = clamp(at);
+        int savedVisual=prefs.getInt(positionKey+"_visual",-1);
+        visualStart=savedVisual>=0 && savedVisual<book.pictures.length(book.text)
+                && book.pictures.source(savedVisual)==offset ? savedVisual : -1;
         autoStatus = current.syncWarning;
         if (current.session != null) {
             attachSender(current.session);
@@ -693,7 +706,7 @@ public final class MainActivity extends Activity {
             if (!busy && event.getRepeatCount() == 0) pane.toggle();
             return true;
         }
-        if (pane != null && style.paged && style.volume && !pane.showingNote() && !pane.isOpen() && !busy
+        if (pane != null && style.paged && style.volume && !pane.overlay() && !pane.isOpen() && !busy
                 && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
             volumeDown = code;
             if (event.getRepeatCount() == 0) moveWindow(code == KeyEvent.KEYCODE_VOLUME_DOWN ? 1 : -1);
@@ -733,12 +746,13 @@ public final class MainActivity extends Activity {
             @Override public void bookmarks() { navigation.bookmarks(offset); }
             @Override public void search() { navigation.search(); }
             @Override public void seek(int target) { jump(target); }
+            @Override public void picture(Fb2Pictures.Item item) { openPicture(item); }
             @Override public void readNote(Fb2Notes.Link link, int bottom) { openNote(link,bottom); }
             @Override public void appearance() { readerSettings(); }
             @Override public void sync() { comparePositions(); }
             @Override public void move(int direction) { moveWindow(direction); }
             @Override public void scrolled(ScrollView source) {
-                if (style.paged || scroll != source || restoring || pane == null || pane.showingNote()) return;
+                if (style.paged || scroll != source || restoring || pane == null || pane.overlay()) return;
                 int next = visibleOffset();
                 if (offset != next) {
                     offset = next;
@@ -749,6 +763,7 @@ public final class MainActivity extends Activity {
                 if (returnOffset >= 0 && !restoring) {
                     int target = returnOffset;
                     returnOffset = -1;
+                    visualStart=-1;
                     navigation.select(0, 0);
                     if (sender != null) sender.cancelPending();
                     pane.panels(false);
@@ -778,8 +793,21 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void openPicture(Fb2Pictures.Item item) {
+        if (busy || restoring || pane==null || pane.overlay()) return;
+        if (current.onlineOnly && item.resource.deferred && api!=null) {
+            Api connection=api;
+            int id=current.fileId;
+            readerDialog().setTitle("Загрузить иллюстрацию?")
+                    .setMessage("Для просмотра нужно повторно прочитать FB2 с сервера. Файл не сохранится на устройстве.")
+                    .setNegativeButton("Отмена",null)
+                    .setPositiveButton("Загрузить",(d,w) -> pane.zoom(item,pictures,key -> connection.readPicture(id,key))).show();
+        } else if (pictures.available(item.resource)) pane.zoom(item,pictures,null);
+        else message("Иллюстрация недоступна");
+    }
+
     private void openNote(Fb2Notes.Link link, int bottom) {
-        if (busy || restoring || pane == null || pane.showingNote()) return;
+        if (busy || restoring || pane == null || pane.overlay()) return;
         Fb2Notes.Target target = link.target;
         String label = link.label(book.text);
         if (target != null && target.deferred && !current.onlineOnly) {
@@ -844,6 +872,8 @@ public final class MainActivity extends Activity {
         renderId++;
         pages = null;
         screen = readerOrigin;
+        if (pictures!=null) pictures.close();
+        pictures=null;
         navigation = null;
         current = null;
         book = null;
@@ -874,6 +904,7 @@ public final class MainActivity extends Activity {
         if (pane == null || restoring) return;
         at = clamp(at);
         pane.panels(false);
+        visualStart=highlightLength>0 ? book.pictures.visual(at,true) : -1;
         navigation.select(at, highlightLength);
         if (sender != null) sender.cancelPending();
         if (offset != at) returnOffset = offset;
@@ -881,7 +912,7 @@ public final class MainActivity extends Activity {
     }
 
     private void moveWindow(int direction) {
-        if (restoring || busy || pane.showingNote()) return;
+        if (restoring || busy || pane.overlay()) return;
         if (style.paged) {
             if (pages == null) return;
             pane.panels(false);
@@ -889,8 +920,9 @@ public final class MainActivity extends Activity {
                 message(direction > 0 ? "Конец книги" : "Начало книги");
                 return;
             }
+            int previousOffset=offset;
             showPage();
-            if (sender != null) sender.moved(offset);
+            if (sender != null && previousOffset!=offset) sender.moved(offset);
             return;
         }
         if (direction > 0) {
@@ -913,9 +945,16 @@ public final class MainActivity extends Activity {
         renderAt(at, false);
     }
 
+    private BookLayout bookLayout(int w,int h) {
+        return new BookLayout(book,pictures,w-text.getPaddingLeft()-text.getPaddingRight(),
+                h-text.getPaddingTop()-text.getPaddingBottom(),Math.round(text.getTextSize()),dp(style.indent));
+    }
+
     private void showPage() {
-        offset = pages.start();
-        pane.display(book, navigation.highlight(pages.displayed(), offset, style.theme == ReaderStyle.NIGHT),offset);
+        visualStart=pages.start();
+        offset=book.pictures.source(visualStart);
+        pictures.viewport(text::invalidate);
+        pane.display(book, navigation.highlight(pages.displayed(), visualStart, style.theme == ReaderStyle.NIGHT),visualStart);
         scroll.scrollTo(0, 0);
         persistOffset();
         updateIndicator();
@@ -929,7 +968,10 @@ public final class MainActivity extends Activity {
             @Override public boolean onPreDraw() {
                 target.getViewTreeObserver().removeOnPreDrawListener(this);
                 if (render != renderId || scroll != target || !style.paged) return true;
-                pages = new PageFlow(book.text, offset, text, target.getWidth(), target.getHeight(), dp(style.indent));
+                int anchor=visualStart>=0 && book.pictures.source(visualStart)==offset ?
+                        visualStart : book.pictures.visual(offset);
+                pages = new PageFlow(book.text, anchor, text, target.getWidth(), target.getHeight(), dp(style.indent),
+                        bookLayout(target.getWidth(),target.getHeight()));
                 showPage();
                 restoring = false;
                 return false;
@@ -962,8 +1004,13 @@ public final class MainActivity extends Activity {
         final int wanted = offset;
         final ScrollView active = scroll;
         final TextView tv = text;
-        pane.display(book, navigation.highlight(ReaderStyle.format(book.text, chunkStart, chunkEnd, dp(style.indent)),
-                chunkStart, style.theme == ReaderStyle.NIGHT),chunkStart);
+        int from=book.pictures.visual(chunkStart);
+        int to=book.pictures.visual(chunkEnd,chunkEnd==book.text.length());
+        pictures.viewport(tv::invalidate);
+        int width=active.getWidth()>0 ? active.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        int height=active.getHeight()>0 ? active.getHeight() : getResources().getDisplayMetrics().heightPixels;
+        pane.display(book, navigation.highlight(bookLayout(width,height).format(from,to),
+                from, style.theme == ReaderStyle.NIGHT),from);
         updateIndicator();
         if (!tail) persistOffset();
         // A posted callback can run before the TextView has been measured on KitKat.
@@ -972,7 +1019,8 @@ public final class MainActivity extends Activity {
                 tv.getViewTreeObserver().removeOnPreDrawListener(this);
                 if (render != renderId || scroll != active || !"reader".equals(screen)) return true;
                 if (tv.getLayout() != null) {
-                    int within = Math.max(0, Math.min(tv.length(), wanted - chunkStart));
+                    int visual=visualStart>=0 && book.pictures.source(visualStart)==wanted ? visualStart : book.pictures.visual(wanted);
+                    int within = Math.max(0, Math.min(tv.length(), visual - from));
                     int line = tv.getLayout().getLineForOffset(within);
                     active.scrollTo(0, tail ? tv.getHeight()
                             : tv.getLayout().getLineTop(line) + tv.getTotalPaddingTop());
@@ -994,18 +1042,20 @@ public final class MainActivity extends Activity {
         if (scroll == null || text == null || text.getLayout() == null) return offset;
         int y = Math.max(0, scroll.getScrollY() - text.getTotalPaddingTop());
         int line = text.getLayout().getLineForVertical(y);
-        return clamp(chunkStart + text.getLayout().getLineStart(line));
+        visualStart=book.pictures.visual(chunkStart)+text.getLayout().getLineStart(line);
+        return clamp(book.pictures.source(visualStart));
     }
 
     private void updateIndicator() {
         if (pane == null) return;
-        pane.update(book, offset, mode(), offset > 0, returnOffset >= 0);
-        if (pages != null) pane.lastPage(pages.end() == book.text.length());
+        pane.update(book, offset, mode(), pages==null ? offset>0 : pages.start()>0, returnOffset >= 0);
+        if (pages != null) pane.lastPage(pages.end() == book.pictures.length(book.text));
     }
 
     private void persistOffset() {
         if (current == null || book == null || navigation == null) return;
         SharedPreferences.Editor editor = prefs.edit().putInt(positionKey, offset);
+        if (!book.pictures.items.isEmpty()) editor.putInt(positionKey+"_visual",visualStart);
         navigation.saveHistory(editor, returnOffset);
         editor.apply();
     }
@@ -1185,6 +1235,7 @@ public final class MainActivity extends Activity {
     public void onBackPressed() {
         if (busy) return;
         if (pane != null) {
+            if (pane.closePicture()) return;
             if (pane.showingNote()) pane.closeNote();
             else if (pane.isOpen()) pane.panels(false);
             else closeBook();

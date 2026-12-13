@@ -79,6 +79,11 @@ final class Api {
         call("POST", "books/files/" + s.fileId + "/sessions", body, true, true);
     }
 
+    byte[] readPicture(int fileId,String id) throws Exception {
+        return call("GET","books/files/"+fileId+"/serve",null,true,true,
+                (in,length) -> Fb2Pictures.readOne(in,android.util.Xml.newPullParser(),id));
+    }
+
     void verifyCached(int fileId, File cached) throws Exception {
         byte[] local;
         try (InputStream input = new FileInputStream(cached)) {

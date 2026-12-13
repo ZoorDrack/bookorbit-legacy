@@ -46,6 +46,18 @@ public class AccessTest {
         assertEquals("Bearer mock", inline.getHeader("Authorization"));
     }
 
+    @Test public void streamedImagesAndExplicitReloadLeaveNoFiles() throws Exception {
+        String xml=new String(java.nio.file.Files.readAllBytes(new File("../tests/test-layout.fb2").toPath()),"UTF-8");
+        server.enqueue(new MockResponse().setResponseCode(403));
+        server.enqueue(new MockResponse().setChunkedBody(xml,257));
+        Api.Reading result=api.openFb2(42,file,new KXmlParser());
+        assertTrue(result.onlineOnly);
+        assertEquals(3,server.getRequestCount());
+        assertEquals(0,cache.getRoot().list().length);
+        assertEquals(800,result.book.pictures.byId.get("bay").width);
+        assertEquals(900,result.book.pictures.byId.get("tall").height);
+    }
+
     @Test public void inlineNotesDoNotCreateCacheOrRequestExtraResources() throws Exception {
         String xml = XML.replace("Первая строка","<a type='note' href='#n'>1</a>")
                 .replace("</FictionBook>","<body name='notes'><section id='n'><p>Примечание</p></section></body></FictionBook>");

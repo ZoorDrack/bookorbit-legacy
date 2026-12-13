@@ -28,8 +28,13 @@ final class Fb2 {
     final List<Chapter> chapters;
     final Fb2Positions positions;
     final Fb2Notes notes;
+    final Fb2Pictures pictures;
+    final Fb2Markup markup;
 
-    private Fb2(String text, List<Chapter> chapters, Fb2Positions positions, Fb2Notes notes) {
+    private Fb2(String text, List<Chapter> chapters, Fb2Positions positions, Fb2Notes notes,
+                Fb2Pictures pictures, Fb2Markup markup) {
+        this.pictures = pictures;
+        this.markup = markup;
         this.notes = notes;
         this.text = text;
         this.revision = Navigation.revision(text);
@@ -48,7 +53,11 @@ final class Fb2 {
         if (p.getFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL)) {
             p.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false);
         }
-        p.setInput(in, null);
+        BinaryChunks stream = new BinaryChunks(new LimitedInput(in,Api.BOOK_LIMIT));
+        p.setInput(stream, null);
+        Fb2Pictures pictures = new Fb2Pictures();
+        Fb2Markup markup = new Fb2Markup();
+        int cover = -1;
         StringBuilder text = new StringBuilder();
         List<Chapter> chapters = new ArrayList<>();
         Fb2Positions positions = new Fb2Positions();
@@ -68,7 +77,12 @@ final class Fb2 {
                     body = depth;
                     continue;
                 }
-                if (body < 0) continue;
+                if (body < 0) {
+                    if ("coverpage".equals(tag)) cover = depth;
+                    if (cover >= 0 && "image".equals(tag)) pictures.image(p,0,false,true);
+                    continue;
+                }
+                if ("image".equals(tag)) pictures.image(p,text.length(),paragraph>=0,false);
                 if ("section".equals(tag)) sections++;
                 if ("title".equals(tag) && title < 0) {
                     level = Math.max(0, sections - 1);
@@ -82,6 +96,7 @@ final class Fb2 {
                     paragraph = depth;
                 }
                 if ("empty-line".equals(tag)) text.append('\n');
+                markup.start(tag,depth,text.length(),title>=0);
                 if ("a".equals(tag)) notes.start(p, text.length());
                 String prefix = p.getPrefix();
                 positions.startTag(depth, tag, text.length(), prefix != null && !prefix.isEmpty(), p.getAttributeValue("", "id"));
@@ -100,7 +115,10 @@ final class Fb2 {
                         titleText.append(value, 0, Math.min(value.length(), 200-titleText.length()));
                     }
                 }
+            } else if (event == XmlPullParser.END_TAG && body < 0 && depth == cover) {
+                cover = -1;
             } else if (event == XmlPullParser.END_TAG && body >= 0) {
+                markup.end(depth,text.length());
                 if ("section".equals(p.getName())) sections--;
                 if ("a".equals(p.getName())) notes.end(depth, text.length());
                 positions.endTag(depth, text.length());
@@ -124,7 +142,9 @@ final class Fb2 {
         }
         if (!complete || !hasText) throw new IOException("В FB2 не найден текст основной части");
         notes.readBodies(p);
-        return new Fb2(text.toString(), chapters, positions, notes);
+        markup.finish();
+        pictures.collect(p,stream);
+        return new Fb2(text.toString(), chapters, positions, notes, pictures, markup);
     }
 
     private static IOException tooLarge() {

@@ -56,8 +56,8 @@ final class ReaderNavigation {
 
     CharSequence highlight(CharSequence displayed, int start, boolean night) {
         if (match < 0) return displayed;
-        int left = Math.max(0, match - start);
-        int right = Math.min(displayed.length(), match + matchLength - start);
+        int left = Math.max(0, book.pictures.visual(match,true) - start);
+        int right = Math.min(displayed.length(), book.pictures.visual(match + matchLength) - start);
         if (right <= left) return displayed;
         SpannableString marked = new SpannableString(displayed);
         marked.setSpan(new BackgroundColorSpan(night ? 0xff685129 : 0xffffdf88),

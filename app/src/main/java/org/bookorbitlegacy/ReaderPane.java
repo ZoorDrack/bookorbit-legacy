@@ -17,6 +17,7 @@ final class ReaderPane extends FrameLayout {
         void bookmarks();
         void search();
         void seek(int at);
+        void picture(Fb2Pictures.Item item);
         void readNote(Fb2Notes.Link link, int bottom);
         void appearance();
         void sync();
@@ -43,6 +44,7 @@ final class ReaderPane extends FrameLayout {
     private final LinearLayout paper;
     private final NoteMarkers markers;
     private NoteSheet sheet;
+    private PictureViewer viewer;
     final ScrollView scroll;
     final TextView text;
 
@@ -164,7 +166,50 @@ final class ReaderPane extends FrameLayout {
         text.setText(markers.format(book,shown,start,style.theme==ReaderStyle.NIGHT));
     }
 
+    boolean showingPicture() { return viewer != null; }
+
     boolean showingNote() { return sheet != null; }
+    boolean overlay() { return sheet != null || viewer != null; }
+
+    void zoom(Fb2Pictures.Item item,PictureCache cache,PictureCache.Source remote) {
+        if (overlay()) return;
+        panels(false);
+        PictureViewer active=viewer=new PictureViewer(getContext(),item.alt,this::closePicture);
+        paper.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        markers.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        addView(active,new LayoutParams(-1,-1));
+        active.requestFocus();
+        cache.full(item.resource,remote,image -> {
+            if (viewer!=active) return;
+            if (image==null) {
+                closePicture();
+                Toast.makeText(getContext(),"Иллюстрация недоступна",Toast.LENGTH_SHORT).show();
+            } else active.show(image);
+        });
+    }
+
+    boolean closePicture() {
+        if (viewer==null) return false;
+        removeView(viewer);
+        viewer=null;
+        paper.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        markers.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        requestFocus();
+        return true;
+    }
+
+    private boolean pictureTap(float x,float y) {
+        if (!(text.getText() instanceof android.text.Spanned)) return false;
+        android.text.Spanned shown=(android.text.Spanned)text.getText();
+        float px=x-text.getTotalPaddingLeft(), py=y+scroll.getScrollY()-text.getTotalPaddingTop();
+        for (PictureSpan hit : shown.getSpans(0,shown.length(),PictureSpan.class)) {
+            if (hit.bounds.contains(px,py)) {
+                actions.picture(hit.item);
+                return true;
+            }
+        }
+        return false;
+    }
 
     void note(String label, String value, int markerBottom) {
         if (sheet != null) return;
@@ -238,7 +283,7 @@ final class ReaderPane extends FrameLayout {
     }
 
     boolean isOpen() { return open; }
-    void toggle() { if (sheet == null) panels(!open); }
+    void toggle() { if (!overlay()) panels(!open); }
     void panels(boolean visible) {
         open = visible;
         top.setVisibility(open ? VISIBLE : GONE);
@@ -405,7 +450,7 @@ final class ReaderPane extends FrameLayout {
             }
             if (action == MotionEvent.ACTION_UP && single && tap &&
                     event.getEventTime()-event.getDownTime()<ViewConfiguration.getLongPressTimeout()
-                    && markers.tap(x,y)) {
+                    && (markers.tap(x,y) || pictureTap(x,y))) {
                 if (!paged) {
                     MotionEvent cancel = MotionEvent.obtain(event);
                     cancel.setAction(MotionEvent.ACTION_CANCEL);

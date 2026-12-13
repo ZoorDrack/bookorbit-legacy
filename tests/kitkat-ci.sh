@@ -5,7 +5,7 @@ export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/c
 fixture="$(mktemp -d)"
 assets=app/src/androidTest/assets
 mkdir -p "$assets"
-cp tests/test-notes.fb2 "$assets/"
+cp tests/test-notes.fb2 tests/test-layout.fb2 "$assets/"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Legacy CI root' \
   -keyout "$fixture/ca.key" -out "$assets/probe-ca.pem" 2>/dev/null
 openssl req -new -newkey rsa:2048 -nodes -subj '/CN=reader.example.org' \
@@ -45,5 +45,14 @@ adb shell getprop ro.build.version.release
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell input keyevent 82
-timeout 90 adb shell am instrument -w org.bookorbitlegacy.test/org.bookorbitlegacy.KitKatProbe | tee "$fixture/report"
+timeout 140 adb shell am instrument -w org.bookorbitlegacy.test/org.bookorbitlegacy.KitKatProbe | tee "$fixture/report"
 grep -q KITKAT_TLS_OK "$fixture/report" || { adb logcat -d -s AndroidRuntime:E; exit 1; }
+
+# This preview is rendered only from the offline synthetic test-layout fixture.
+mkdir -p app/build/reports/reader
+preview=app/build/reports/reader/layout-sample.jpg
+if adb exec-out run-as org.bookorbitlegacy cat files/layout-sample.jpg > "$preview" && file "$preview" | grep -q JPEG; then
+  echo '::group::Offline fixture preview (JPEG)'
+  base64 -w 1000 "$preview" | sed 's/^/FB2_PREVIEW /'
+  echo '::endgroup::'
+fi

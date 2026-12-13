@@ -99,6 +99,7 @@ final class ReaderProbe {
                     public void bookmarks() {}
                     public void search() {}
                     public void seek(int at) {}
+                    public void picture(Fb2Pictures.Item item) {}
                     public void readNote(Fb2Notes.Link link, int bottom) {}
                     public void appearance() {}
                     public void sync() {}
@@ -174,6 +175,129 @@ final class ReaderProbe {
     }
 
     private ScrollView noteText() { return (ScrollView)find(pane,"Текст сноски"); }
+
+    private PictureSpan cover() {
+        CharSequence value=pane.text.getText();
+        if (!(value instanceof android.text.Spanned)) return null;
+        PictureSpan[] hits=((android.text.Spanned)value).getSpans(0,1,PictureSpan.class);
+        return hits.length==0 ? null : hits[0];
+    }
+
+    private boolean typography() {
+        TextView tv=pane.text;
+        if (tv.getLayout()==null || cover()==null || !cover().drawn) return false;
+        android.text.Spanned value=(android.text.Spanned)tv.getText();
+        android.text.Layout layout=tv.getLayout();
+        String shown=value.toString();
+        int at=shown.indexOf("Тихая бухта"), bold=shown.indexOf("ветер"), italic=shown.indexOf("едва");
+        if (at<0 || bold<0 || italic<0) throw new AssertionError("Missing first page text");
+        for (int i:new int[]{at,bold,italic}) {
+            android.text.style.StyleSpan[] spans=value.getSpans(i,i+1,android.text.style.StyleSpan.class);
+            if (spans.length==0 || spans[0].getStyle()!=(i==italic ? android.graphics.Typeface.ITALIC : android.graphics.Typeface.BOLD))
+                throw new AssertionError("Font style at " + i);
+        }
+        int line=layout.getLineForOffset(at);
+        float center=(layout.getLineLeft(line)+layout.getLineRight(line))*.5f;
+        int height=layout.getLineBottom(line)-layout.getLineTop(line);
+        android.text.style.RelativeSizeSpan[] sizes=value.getSpans(at,at+1,android.text.style.RelativeSizeSpan.class);
+        if (sizes.length==0 || sizes[0].getSizeChange()<1.3f || Math.abs(center-layout.getWidth()*.5f)>3
+                || height<2*tv.getTextSize() || value.getSpans(at,at+1,android.text.style.LeadingMarginSpan.class).length!=0)
+            throw new AssertionError("Title layout center="+center+" width="+layout.getWidth()+" height="+height);
+        int base=layout.getLineBaseline(line);
+        if (base-layout.getLineTop(line)<tv.getTextSize()*1.5f || layout.getLineBottom(line)-base<tv.getTextSize()*.7f)
+            throw new AssertionError("Title missing vertical space");
+        if (cover().bounds.width()>layout.getWidth()+1
+                || Math.abs(cover().bounds.width()/cover().bounds.height()-800f/288)>.05f)
+            throw new AssertionError("Cover geometry");
+        return true;
+    }
+
+    private void capturePage(Context app) {
+        float scale=360f/pane.getWidth();
+        android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(360,Math.round(pane.getHeight()*scale),
+                android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas=new android.graphics.Canvas(image);
+        canvas.scale(scale,scale);
+        pane.draw(canvas);
+        try (java.io.OutputStream out=new java.io.FileOutputStream(new File(app.getFilesDir(),"layout-sample.jpg"))) {
+            image.compress(android.graphics.Bitmap.CompressFormat.JPEG,90,out);
+        } catch (java.io.IOException error) { throw new AssertionError(error); }
+        image.recycle();
+    }
+
+    void checkIllustrations() throws Exception {
+        Context app=test.getTargetContext();
+        File dir=new File(app.getFilesDir(),"illustrated");
+        if (!dir.mkdirs() && !dir.isDirectory()) throw new AssertionError("Test directory");
+        try (java.io.InputStream in=test.getContext().getAssets().open("test-layout.fb2");
+             java.io.OutputStream out=new java.io.FileOutputStream(new File(dir,"61.fb2"))) {
+            Api.copy(in,out,Api.BOOK_LIMIT);
+        }
+        SharedPreferences prefs=app.getSharedPreferences("legacy",Context.MODE_PRIVATE);
+        String key="illustrated_61_offset";
+        if (!prefs.edit().putString("scope","illustrated").putInt(key,0).putInt("font",20)
+                .putInt("indent",18).putInt("theme",ReaderStyle.PAPER).putBoolean("pages",true)
+                .putBoolean("pageHint",true).putBoolean("readerHint",true)
+                .putBoolean("illustrated_readingTime",false).commit()) throw new AssertionError("State");
+        activity=(MainActivity)test.startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        await("illustrated book", () -> button((ViewGroup)((ScrollView)page()).getChildAt(0),"Скачанные книги").performClick());
+        selectFirst("select illustrated book");
+        await("page typography and cover", () -> {
+            if (!(page() instanceof ReaderPane)) return false;
+            pane=(ReaderPane)page();
+            return typography();
+        });
+        String original=pane.text.getText().toString();
+        test.runOnMainSync(() -> capturePage(app));
+        for (int i=0;i<2;i++) {
+            await("tap cover", () -> {
+                PictureSpan span=cover();
+                if (span==null || !span.drawn) return false;
+                float x=span.bounds.centerX()+pane.text.getTotalPaddingLeft();
+                float y=span.bounds.centerY()+pane.text.getTotalPaddingTop();
+                pointer(pane,x,y,y);
+                return true;
+            });
+            await("fullscreen image", () -> {
+                if (!pane.showingPicture()) return false;
+                PictureViewer viewer=(PictureViewer)pane.getChildAt(pane.getChildCount()-1);
+                if (!viewer.ready() || viewer.getWidth()==0) return false;
+                viewer.getChildAt(0).performClick();
+                if (viewer.scaleFactor()<=1) throw new AssertionError("Zoom");
+                pointer(viewer,viewer.getWidth()*.4f,viewer.getHeight()*.6f,viewer.getHeight()*.3f);
+                return true;
+            });
+            final boolean back=i==0;
+            test.runOnMainSync(() -> {
+                if (back) activity.onBackPressed();
+                else find(pane,"Закрыть иллюстрацию").performClick();
+            });
+            await("return after image", () -> !pane.overlay() && original.contentEquals(pane.text.getText())
+                    && !pane.isOpen() && prefs.getInt(key,-1)==0);
+        }
+        int[] turns={0};
+        await("illustrated pages", () -> {
+            if (pane.text.getHeight()>pane.scroll.getHeight()) throw new AssertionError("Picture overflow on page "+turns[0]);
+            if (pane.text.getText().toString().contains("Конец проверки")) return true;
+            if (++turns[0]>65) throw new AssertionError("Could not reach last illustrated page");
+            gesture(.85f,.15f);
+            return false;
+        });
+        test.runOnMainSync(() -> activity.onBackPressed());
+        prefs.edit().putBoolean("pages",false).putInt(key,0).putBoolean("sans",true).apply();
+        selectFirst("scrolling illustrated book");
+        await("scrolling typography and cover", () -> {
+            if (!(page() instanceof ReaderPane)) return false;
+            pane=(ReaderPane)page();
+            return typography() && pane.text.getText().toString().contains("Конец проверки");
+        });
+        test.runOnMainSync(() -> {
+            if (prefs.getInt(key,-1)!=0) throw new AssertionError("Restored offset");
+            activity.finish();
+        });
+        test.waitForIdleSync();
+        prefs.edit().putInt("indent",0).putInt("font",22).putBoolean("sans",false).commit();
+    }
 
     void checkNotes() throws Exception {
         Context app = test.getTargetContext();

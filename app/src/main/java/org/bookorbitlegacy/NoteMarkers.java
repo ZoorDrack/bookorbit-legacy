@@ -48,12 +48,12 @@ final class NoteMarkers extends FrameLayout {
         this.start = start;
         lastLayout = null;
         SpannableString marked = null;
-        for (int i=book.notes.firstOverlapping(start); i<book.notes.links.size(); i++) {
+        for (int i=book.notes.firstOverlapping(book.pictures.source(start)); i<book.notes.links.size(); i++) {
             Fb2Notes.Link link = book.notes.links.get(i);
-            if (link.start >= start + shown.length()) break;
+            if (book.pictures.visual(link.start,true) >= start + shown.length()) break;
             if (!link.visible()) continue;
             if (marked == null) marked = new SpannableString(shown);
-            int a = Math.max(0, link.start-start), b = Math.min(shown.length(), link.end-start);
+            int a = Math.max(0, book.pictures.visual(link.start,true)-start), b = Math.min(shown.length(), book.pictures.visual(link.end)-start);
             marked.setSpan(new UnderlineSpan(), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             marked.setSpan(new ForegroundColorSpan(night ? 0xffefc480 : 0xff006658),
                     a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -77,14 +77,14 @@ final class NoteMarkers extends FrameLayout {
         int first = layout.getLineForVertical(Math.max(0, -origin));
         int last = layout.getLineForVertical(Math.max(0, h-1-origin));
         int used = 0;
-        for (int i=book.notes.firstOverlapping(start+layout.getLineStart(first)); i<book.notes.links.size(); i++) {
+        for (int i=book.notes.firstOverlapping(book.pictures.source(start+layout.getLineStart(first))); i<book.notes.links.size(); i++) {
             Fb2Notes.Link link = book.notes.links.get(i);
-            if (link.start >= start + layout.getLineEnd(last)) break;
+            if (book.pictures.visual(link.start,true) >= start + layout.getLineEnd(last)) break;
             if (!link.visible()) continue;
-            for (int line=Math.max(first,layout.getLineForOffset(Math.max(0,link.start-start)));
-                    line<=last && layout.getLineStart(line)<link.end-start; line++) {
-                int a = Math.max(layout.getLineStart(line), link.start-start);
-                int b = Math.min(layout.getLineEnd(line), link.end-start);
+            for (int line=Math.max(first,layout.getLineForOffset(Math.max(0,book.pictures.visual(link.start,true)-start)));
+                    line<=last && layout.getLineStart(line)<book.pictures.visual(link.end)-start; line++) {
+                int a = Math.max(layout.getLineStart(line), book.pictures.visual(link.start,true)-start);
+                int b = Math.min(layout.getLineEnd(line), book.pictures.visual(link.end)-start);
                 if (b <= a) continue;
                 float x1 = layout.getPrimaryHorizontal(a);
                 float x2 = b == layout.getLineEnd(line) ? layout.getLineRight(line) : layout.getPrimaryHorizontal(b);
