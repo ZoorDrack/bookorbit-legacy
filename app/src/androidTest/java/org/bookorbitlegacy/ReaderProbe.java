@@ -261,12 +261,21 @@ final class ReaderProbe {
             return pane.text.length()==9000;
         });
         test.waitForIdleSync();
-        marker("1");
-        await("note while scrolling", () -> {
-            if (!pane.showingNote()) return false;
-            activity.onBackPressed();
-            return pane.scroll.getScrollY()==0 && prefs.getInt(key,-1)==0;
+        // The restored first line starts at getTotalPaddingTop(), not at pixel zero.
+        int[] before = new int[2];
+        await("initial scroll anchor", () -> {
+            if (pane.text.getLayout()==null || pane.scroll.getScrollY()!=pane.text.getTotalPaddingTop()) return false;
+            before[0] = pane.scroll.getScrollY();
+            before[1] = firstLine(pane);
+            return prefs.getInt(key,-1)==0;
         });
+        test.waitForIdleSync();
+        marker("1");
+        await("note while scrolling", () -> pane.showingNote() && noteText().getHeight()>0);
+        test.runOnMainSync(() -> activity.onBackPressed());
+        test.waitForIdleSync();
+        await("same scrolling position", () -> !pane.showingNote() && pane.scroll.getScrollY()==before[0]
+                && firstLine(pane)==before[1] && prefs.getInt(key,-1)==0);
         test.runOnMainSync(() -> activity.finish());
         test.waitForIdleSync();
         prefs.edit().putInt("theme",ReaderStyle.PAPER).putInt("font",22).putBoolean("volume",false).commit();
