@@ -51,8 +51,5 @@ grep -q KITKAT_TLS_OK "$fixture/report" || { adb logcat -d -s AndroidRuntime:E; 
 # This preview is rendered only from the offline synthetic test-layout fixture.
 mkdir -p app/build/reports/reader
 preview=app/build/reports/reader/layout-sample.jpg
-if adb exec-out run-as org.bookorbitlegacy cat files/layout-sample.jpg > "$preview" && file "$preview" | grep -q JPEG; then
-  echo '::group::Offline fixture preview (JPEG)'
-  base64 -w 1000 "$preview" | sed 's/^/FB2_PREVIEW /'
-  echo '::endgroup::'
-fi
+sed -n 's/^FB2_PREVIEW //p' "$fixture/report" | tr -d '\r\n' | base64 -d > "$preview"
+file "$preview" | grep -q JPEG

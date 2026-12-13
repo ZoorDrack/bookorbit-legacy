@@ -212,20 +212,30 @@ final class ReaderProbe {
         return true;
     }
 
-    private void capturePage(Context app) {
+    private void capturePage(android.os.Bundle report) {
         float scale=360f/pane.getWidth();
         android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(360,Math.round(pane.getHeight()*scale),
                 android.graphics.Bitmap.Config.ARGB_8888);
         android.graphics.Canvas canvas=new android.graphics.Canvas(image);
         canvas.scale(scale,scale);
         pane.draw(canvas);
-        try (java.io.OutputStream out=new java.io.FileOutputStream(new File(app.getFilesDir(),"layout-sample.jpg"))) {
-            image.compress(android.graphics.Bitmap.CompressFormat.JPEG,90,out);
-        } catch (java.io.IOException error) { throw new AssertionError(error); }
+        // KitKat adbd lacks binary exec-out. Return the synthetic sample in the test report.
+        java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+        if (!image.compress(android.graphics.Bitmap.CompressFormat.JPEG,90,out)) throw new AssertionError("JPEG");
         image.recycle();
+        String data=android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP);
+        StringBuilder preview=new StringBuilder();
+        for (int i=0;i<data.length();i+=1000)
+            preview.append("\nFB2_PREVIEW ").append(data,i,Math.min(i+1000,data.length()));
+        report.putString("preview",preview.toString());
     }
 
-    void checkIllustrations() throws Exception {
+    private static void hasStyle(android.text.Spanned value,String word,Class<?> type) {
+        int i=value.toString().indexOf(word);
+        if (i<0 || value.getSpans(i,i+1,type).length==0) throw new AssertionError("Style for "+word);
+    }
+
+    String checkIllustrations(android.os.Bundle report) throws Exception {
         Context app=test.getTargetContext();
         File dir=new File(app.getFilesDir(),"illustrated");
         if (!dir.mkdirs() && !dir.isDirectory()) throw new AssertionError("Test directory");
@@ -248,7 +258,10 @@ final class ReaderProbe {
             return typography();
         });
         String original=pane.text.getText().toString();
-        test.runOnMainSync(() -> capturePage(app));
+        test.waitForIdleSync();
+        test.runOnMainSync(() -> capturePage(report));
+        long initial=android.os.Debug.getPss();
+        long peak=initial;
         for (int i=0;i<2;i++) {
             await("tap cover", () -> {
                 PictureSpan span=cover();
@@ -267,6 +280,7 @@ final class ReaderProbe {
                 pointer(viewer,viewer.getWidth()*.4f,viewer.getHeight()*.6f,viewer.getHeight()*.3f);
                 return true;
             });
+            peak=Math.max(peak,android.os.Debug.getPss());
             final boolean back=i==0;
             test.runOnMainSync(() -> {
                 if (back) activity.onBackPressed();
@@ -275,8 +289,11 @@ final class ReaderProbe {
             await("return after image", () -> !pane.overlay() && original.contentEquals(pane.text.getText())
                     && !pane.isOpen() && prefs.getInt(key,-1)==0);
         }
+        long after=android.os.Debug.getPss();
+        long[] highest={Math.max(peak,after)};
         int[] turns={0};
         await("illustrated pages", () -> {
+            highest[0]=Math.max(highest[0],android.os.Debug.getPss());
             if (pane.text.getHeight()>pane.scroll.getHeight()) throw new AssertionError("Picture overflow on page "+turns[0]);
             if (pane.text.getText().toString().contains("Конец проверки")) return true;
             if (++turns[0]>65) throw new AssertionError("Could not reach last illustrated page");
@@ -284,7 +301,8 @@ final class ReaderProbe {
             return false;
         });
         test.runOnMainSync(() -> activity.onBackPressed());
-        prefs.edit().putBoolean("pages",false).putInt(key,0).putBoolean("sans",true).apply();
+        prefs.edit().putBoolean("pages",false).putInt(key,0).putBoolean("sans",true)
+                .putInt("theme",ReaderStyle.NIGHT).apply();
         selectFirst("scrolling illustrated book");
         await("scrolling typography and cover", () -> {
             if (!(page() instanceof ReaderPane)) return false;
@@ -292,11 +310,20 @@ final class ReaderProbe {
             return typography() && pane.text.getText().toString().contains("Конец проверки");
         });
         test.runOnMainSync(() -> {
+            android.text.Spanned content=(android.text.Spanned)pane.text.getText();
+            hasStyle(content,"Смена прилива",android.text.style.AlignmentSpan.class);
+            hasStyle(content,"На берегу",android.text.style.RelativeSizeSpan.class);
+            hasStyle(content,"вчера",android.text.style.StrikethroughSpan.class);
+            hasStyle(content,"ABC",android.text.style.TypefaceSpan.class);
+            hasStyle(content,"2O",android.text.style.SubscriptSpan.class);
+            hasStyle(content,"2. Код",android.text.style.SuperscriptSpan.class);
             if (prefs.getInt(key,-1)!=0) throw new AssertionError("Restored offset");
             activity.finish();
         });
         test.waitForIdleSync();
-        prefs.edit().putInt("indent",0).putInt("font",22).putBoolean("sans",false).commit();
+        prefs.edit().putInt("indent",0).putInt("font",22).putBoolean("sans",false)
+                .putInt("theme",ReaderStyle.PAPER).commit();
+        return "PSS_KiB initial="+initial+" afterTwoViews="+after+" sampledMax="+highest[0]+" turns="+turns[0];
     }
 
     void checkNotes() throws Exception {
