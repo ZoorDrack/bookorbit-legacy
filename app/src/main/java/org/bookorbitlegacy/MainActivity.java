@@ -62,6 +62,7 @@ public final class MainActivity extends Activity {
             if (!resumed) return;
             if (reading != null) reading.checkpoint(SystemClock.elapsedRealtime());
             if (sessions != null) sessions.flush();
+            reconnectBook();
             timer.postDelayed(this, 60_000L);
         }
     };
@@ -71,8 +72,24 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         prefs = getSharedPreferences("legacy", MODE_PRIVATE);
         scope = prefs.getString("scope", "");
-        bindSessions();
-        home();
+        busy=true;
+        setContentView(new ProgressBar(this),new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.CENTER));
+        new Thread(() -> {
+            Api restored=Api.restore(getApplicationContext());
+            runOnUiThread(() -> {
+                if (destroyed) return;
+                busy=false;
+                api=restored;
+                if (api!=null) scope=scopeKey(api.base,api.userId);
+                bindSessions();
+                home();
+            });
+        },"BookOrbit-restore").start();
+    }
+
+    @Override protected void onRestart() {
+        super.onRestart();
+        if (!busy && "home".equals(screen)) home();
     }
 
     private boolean tracking() {
@@ -130,6 +147,7 @@ public final class MainActivity extends Activity {
         updateClock(false);
         if (sessions != null) sessions.flush();
         saveLocal();
+        rememberReading();
         super.onPause();
     }
 
@@ -215,6 +233,11 @@ public final class MainActivity extends Activity {
         } else if (e instanceof Api.HttpError && ((Api.HttpError)e).code == 403
                 && ((Api.HttpError)e).path.endsWith("/serve")) {
             msg = "Сервер запретил и чтение, и скачивание (HTTP 403). Проверь доступ к книге и библиотеке.";
+        } else if (api!=null && api.expired() && pane==null && login==null) {
+            new AlertDialog.Builder(this).setTitle("Нужно подтвердить вход")
+                    .setMessage("BookOrbit отклонил продление сеанса. Скачанные книги доступны на устройстве.")
+                    .setPositiveButton("Войти", (d,w) -> loginScreen()).setNegativeButton("Позже",null).show();
+            return;
         } else if (e instanceof Api.HttpError && ((Api.HttpError)e).code == 401) {
             msg = "Сервер отклонил вход. Проверь логин и пароль (HTTP 401).";
         }
@@ -276,10 +299,32 @@ public final class MainActivity extends Activity {
         ArrayList<ShelfView.Entry> items = new ArrayList<>();
         items.add(new ShelfView.Entry(LoginSymbol.LIBRARY, "Библиотеки", "Каталог сервера", "", ready(this::libraries)));
         items.add(new ShelfView.Entry(LoginSymbol.DOWNLOAD, "Скачанные книги", "Чтение без сети", "", ready(this::offline)));
-        items.add(new ShelfView.Entry(LoginSymbol.SWITCH, "Другое подключение", "Сменить сервер или пользователя", "", ready(this::loginScreen)));
+        items.add(new ShelfView.Entry(LoginSymbol.SWITCH, "Выйти из аккаунта", prefs.getString("username",""), "", ready(this::confirmLogout)));
         ShelfView menu = new ShelfView(this, "Главное меню", api.base, null, null, "", 0, null, items, "");
-        menu.footer("BookOrbit Legacy 0.0.18" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
+        menu.footer("BookOrbit Legacy 0.0.19" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
         showShelf("home", menu);
+        ReadingShelf.attach(menu,api,prefs,scope,(bookId,fileId,label) -> {
+            if (busy || root!=menu || !"home".equals(screen)) return;
+            try {
+                if (file(fileId).isFile()) openLocal(fileId,label);
+                else if (bookId>0) openServer(bookId);
+                else message("Локальная копия недоступна. Открой книгу в библиотеке.");
+            } catch (IOException failure) { error(failure); }
+        });
+    }
+
+    private void confirmLogout() {
+        new AlertDialog.Builder(this).setTitle("Выйти из BookOrbit?")
+                .setMessage("Для доступа к книгам этого профиля потребуется снова войти. Скачанные файлы и закладки сохранятся.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Выйти",(d,w) -> {
+                    if (sessions!=null) sessions.stop();
+                    sessions=null;
+                    api.logout();
+                    api=null;
+                    scope="";
+                    prefs.edit().remove("scope").apply();
+                    loginScreen();
+                }).show();
     }
 
     private void loginScreen() {
@@ -320,15 +365,16 @@ public final class MainActivity extends Activity {
             hideKeyboard();
             Runnable go = () -> async("Подключение…", () -> {
                 connection.login(u, p);
-                return connection;
-            }, (a) -> {
+                return connection.remember(getApplicationContext());
+            }, saved -> {
                 hideKeyboard();
-                api = a;
-                scope = scopeKey(a.base, a.userId);
+                api = connection;
+                scope = scopeKey(api.base, api.userId);
                 bindSessions();
-                prefs.edit().putString("scope", scope).putString("server", a.base).putString("username", u).apply();
+                prefs.edit().putString("scope", scope).putString("server", api.base).putString("username", u).apply();
                 password.setText("");
-                libraries();
+                home();
+                if (!saved) message("Не удалось защитить вход на устройстве. После завершения приложения потребуется войти снова.");
             });
             if (connection.base.startsWith("http://")) {
                 new AlertDialog.Builder(this).setTitle("Незашифрованный HTTP")
@@ -363,8 +409,11 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private String scopeKey(String base, int user) throws Exception {
-        byte[] hash = MessageDigest.getInstance("SHA-256").digest((base + "\n" + user).getBytes("UTF-8"));
+    private String scopeKey(String base, int user) {
+        byte[] hash;
+        try {
+            hash=MessageDigest.getInstance("SHA-256").digest((base+"\n"+user).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.security.NoSuchAlgorithmException missing) { throw new AssertionError(missing); }
         StringBuilder s = new StringBuilder();
         for (byte b : hash) s.append(String.format(Locale.US, "%02x", b & 255));
         return s.toString();
@@ -470,6 +519,7 @@ public final class MainActivity extends Activity {
         boolean onlineOnly;
         ProgressSync.Session session;
         String syncWarning;
+        boolean awaitingNetwork, checking;
         String name;
 
         Record(int i, String n) {
@@ -510,23 +560,8 @@ public final class MainActivity extends Activity {
             Api.Reading reading = api.openFb2(r.fileId, file(r.fileId), android.util.Xml.newPullParser());
             r.onlineOnly = reading.onlineOnly;
             if (!r.onlineOnly) prefs.edit().putString(key(r.fileId, "name"), r.name).apply();
-            JSONObject remote = null;
-            String warning = null;
-            try {
-                if (autoEnabled()) {
-                    try {
-                        r.session = new ProgressSync.Session(api, r.fileId, reading.book,
-                                r.onlineOnly ? null : file(r.fileId));
-                        remote = r.session.position();
-                    } catch (Exception unavailable) {
-                        r.syncWarning = "Автоотправка приостановлена. Проверь позицию вручную.";
-                    }
-                }
-                if (r.session == null) remote = api.progress(r.fileId);
-            } catch (Exception e) {
-                warning = e.getMessage();
-            }
-            return new Opened(r, reading.book, remote, warning);
+            prefs.edit().putInt(key(r.fileId,"bookId"),bookId).apply();
+            return prepareOpen(r,reading.book);
         }, this::chooseInitial);
     }
 
@@ -534,13 +569,11 @@ public final class MainActivity extends Activity {
         Record record;
         Fb2 book;
         JSONObject remote;
-        String warning;
 
-        Opened(Record r, Fb2 b, JSONObject p, String w) {
+        Opened(Record r, Fb2 b, JSONObject p) {
             record = r;
             book = b;
             remote = p;
-            warning = w;
         }
     }
 
@@ -581,8 +614,70 @@ public final class MainActivity extends Activity {
     private void openLocal(int fileId,String title) {
         async("Открытие книги…", () -> {
             Fb2 b=Fb2.parse(file(fileId));
-            return new Opened(new Record(fileId,title),b,null,null);
+            return prepareOpen(new Record(fileId,title),b);
         }, this::chooseInitial);
+    }
+
+    private Opened prepareOpen(Record record,Fb2 parsed) {
+        if (api==null) return new Opened(record,parsed,null);
+        JSONObject remote=null;
+        try {
+            record.session=new ProgressSync.Session(api,record.fileId,parsed,
+                    record.onlineOnly ? null : file(record.fileId));
+            remote=record.session.position();
+        } catch (Exception problem) {
+            record.session=null;
+            record.awaitingNetwork=connectionLost(problem);
+            if (record.awaitingNetwork) {
+                record.syncWarning="Нет связи с BookOrbit. Читай локально, подключение проверится автоматически.";
+            } else {
+                record.syncWarning=api.expired() ? "BookOrbit просит подтвердить вход. Место сохранится на планшете."
+                        : "Позицию нельзя отправить безопасно. Сравни места в настройках синхронизации.";
+                try { remote=api.progress(record.fileId); } catch (Exception unavailable) { /* Local reading remains available. */ }
+            }
+        }
+        return new Opened(record,parsed,remote);
+    }
+
+    private static boolean connectionLost(Exception problem) {
+        return problem instanceof java.net.UnknownHostException || problem instanceof java.net.SocketException
+                || problem instanceof java.io.InterruptedIOException || problem instanceof java.io.EOFException
+                || problem instanceof Api.HttpError && ((Api.HttpError)problem).code>=500;
+    }
+
+    // Only re-establish a baseline after a failed READ. Never replay a previous PUT.
+    private void reconnectBook() {
+        if (current==null || !current.awaitingNetwork || current.checking || busy || closing ||
+                sender!=null || api==null || api.expired() || !resumed) return;
+        Record record=current;
+        Api client=api;
+        Fb2 opened=book;
+        File copy=record.onlineOnly ? null : new File(new File(getFilesDir(),scope),record.fileId+".fb2");
+        record.checking=true;
+        new Thread(() -> {
+            try {
+                ProgressSync.Session session=new ProgressSync.Session(client,record.fileId,opened,copy);
+                JSONObject remote=session.position();
+                runOnUiThread(() -> {
+                    record.checking=false;
+                    if (destroyed || closing || current!=record || api!=client || sender!=null || !record.awaitingNetwork) return;
+                    record.awaitingNetwork=false;
+                    attachSender(session);
+                    if (remote!=null && new Position(opened,remote).offset>offset) {
+                        autoStatus="На сервере более поздняя позиция. Сравни места в настройках синхронизации.";
+                        if (resumed) message(autoStatus);
+                    }
+                });
+            } catch (Exception failure) {
+                runOnUiThread(() -> {
+                    record.checking=false;
+                    if (current==record && sender==null && !connectionLost(failure)) {
+                        record.awaitingNetwork=false;
+                        autoStatus="Сравни места в настройках синхронизации.";
+                    }
+                });
+            }
+        },"BookOrbit-reconnect").start();
     }
 
     private static final class Position {
@@ -605,7 +700,6 @@ public final class MainActivity extends Activity {
     private void chooseInitial(Opened o) {
         String k = positionKey(o);
         int saved = Navigation.boundary(o.book.text, prefs.getInt(k, 0));
-        if (o.warning != null) message("Позиция сервера недоступна. Используется место на планшете.");
         if (o.remote == null) {
             openReader(o, saved);
             return;
@@ -672,8 +766,6 @@ public final class MainActivity extends Activity {
         if (current.session != null) {
             attachSender(current.session);
             current.session = null;
-        } else if (autoEnabled() && autoStatus == null) {
-            autoStatus = "Открыто из скачанных. Возобнови автоотправку вручную для этой книги.";
         }
         reader();
         startReading();
@@ -748,13 +840,21 @@ public final class MainActivity extends Activity {
             @Override public void picture(Fb2Pictures.Item item) { openPicture(item); }
             @Override public void readNote(Fb2Notes.Link link, int bottom) { openNote(link,bottom); }
             @Override public void appearance() { readerSettings(); }
-            @Override public void sync() { comparePositions(); }
+            @Override public void sync() { syncSettings(); }
             @Override public void move(int direction) { moveWindow(direction); }
+            @Override public PageFlow.Preview peek(int direction) {
+                if (restoring || busy || pane==null || pane.overlay() || pages==null || !style.paged) return null;
+                PageFlow.Preview page=pages.peek(direction);
+                if (page==null) return null;
+                return new PageFlow.Preview(page.start,page.cuts,
+                        navigation.highlight(page.text,page.start,style.theme==ReaderStyle.NIGHT));
+            }
             @Override public void scrolled(ScrollView source) {
                 if (style.paged || scroll != source || restoring || pane == null || pane.overlay()) return;
                 int next = visibleOffset();
                 if (offset != next) {
                     offset = next;
+                    if (sender!=null) sender.moved(next);
                     updateIndicator();
                 }
             }
@@ -828,16 +928,18 @@ public final class MainActivity extends Activity {
     }
 
     boolean autoEnabled() {
-        return api != null && prefs.getBoolean(scope + "_autoPage", true);
+        return api!=null && !api.expired();
     }
 
     private void attachSender(ProgressSync.Session session) {
         if (sender != null) sender.stop();
         autoStatus = null;
+        current.awaitingNetwork=false;
         sender = new AutoSender(session, offset, (saved, error) -> {
             if (destroyed) return;
             if (error != null) {
                 sender = null;
+                current.awaitingNetwork=connectionLost(error);
                 autoStatus = "Автоотправка приостановлена. Место сохранено на планшете.";
                 if (error instanceof IOException && error.getMessage() != null
                         && error.getMessage().contains("CFI")) autoStatus = "Нет точного CFI. Автоотправка приостановлена.";
@@ -847,6 +949,18 @@ public final class MainActivity extends Activity {
             }
             if (closing && (sender == null || !sender.sending())) finishClosing();
         });
+        sender.delaySeconds(syncDelay());
+    }
+
+    private int syncDelay() {
+        return prefs.getInt(scope+"_syncDelay",5);
+    }
+
+    boolean syncingBook() { return sender!=null; }
+
+    private void rememberReading() {
+        if (current!=null && book!=null && !scope.isEmpty())
+            ReadingShelf.remember(prefs,scope,current.fileId,current.name,percent(book,offset));
     }
 
     private void closeBook() {
@@ -871,6 +985,7 @@ public final class MainActivity extends Activity {
         sender = null;
         renderId++;
         pages = null;
+        rememberReading();
         screen = readerOrigin;
         if (pictures!=null) pictures.close();
         pictures=null;
@@ -882,7 +997,7 @@ public final class MainActivity extends Activity {
         pane = null;
         ReaderStyle.light(getWindow(), -1);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-        setContentView(root);
+        if ("home".equals(screen)) home(); else setContentView(root);
     }
 
     private AlertDialog.Builder readerDialog() {
@@ -891,7 +1006,6 @@ public final class MainActivity extends Activity {
 
     private void readerSettings() {
         new ReaderSettings(this, prefs, chosen -> {
-            if (sender != null && !chosen.paged) sender.cancelPending();
             style = chosen;
             style.save(prefs);
             reader();
@@ -922,8 +1036,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             int previousOffset=offset;
-            showPage();
-            pane.animateTurn(direction);
+            showPage(direction);
             if (sender != null && previousOffset!=offset) sender.moved(offset);
             return;
         }
@@ -950,11 +1063,14 @@ public final class MainActivity extends Activity {
                 h-text.getPaddingTop()-text.getPaddingBottom(),Math.round(text.getTextSize()),dp(style.indent));
     }
 
-    private void showPage() {
+    private void showPage() { showPage(0); }
+
+    private void showPage(int direction) {
         visualStart=pages.start();
         offset=book.pictures.source(visualStart);
-        pictures.viewport(text::invalidate);
-        pane.display(book, navigation.highlight(pages.displayed(), visualStart, style.theme == ReaderStyle.NIGHT),visualStart,pages.cuts());
+        pictures.viewport(pane::redrawPage);
+        pane.display(book, navigation.highlight(pages.displayed(), visualStart, style.theme == ReaderStyle.NIGHT),
+                visualStart,pages.cuts(),direction);
         scroll.scrollTo(0, 0);
         persistOffset();
         updateIndicator();
@@ -1100,21 +1216,85 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void enableAuto() {
-        readerDialog().setTitle("Автоотправка страниц")
-                .setMessage("Для этого профиля — через 5 секунд после перелистывания или сразу при выходе. "
-                        + "Только вперёд по CFI. Первая отправка сверит скачанную книгу с сервером. "
-                        + "Проверка файла выполняется один раз за сеанс.\n\n"
-                        + "BookOrbit может обновить статус книги и связанную аудиопозицию.")
-                .setNegativeButton("Отмена", null).setPositiveButton("Включить", (d,w) ->
-                    async("Проверка позиции…", () -> new ProgressSync.Session(api, current.fileId, book,
-                            current.onlineOnly ? null : file(current.fileId)), session -> {
-                        prefs.edit().putBoolean(scope + "_autoPage", true).apply();
-                        attachSender(session);
-                        pane.panels(false);
-                        message(style.paged ? "Автоотправка включена со следующей страницы."
-                                : "Для автоотправки выбери «Аа» → «Страницы».");
-                    })).show();
+    // Opening the toolbar dialog is purely local: no GET, PUT, pause or flush.
+    private void syncSettings() {
+        AlertDialog.Builder builder=readerDialog().setTitle("Настройки синхронизации")
+                .setNegativeButton("Закрыть",null);
+        Context theme=builder.getContext();
+        LinearLayout form=new LinearLayout(theme);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20),dp(10),dp(20),dp(12));
+        TextView state=new TextView(theme);
+        state.setTextSize(17);
+        state.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        state.setText(api==null ? "Чтение без входа" : api.expired() ? "Подтверди вход в BookOrbit"
+                : sender!=null ? "Синхронизация включена" : current.awaitingNetwork ?
+                "Ожидаем подключение" : "Нужна проверка позиции");
+        form.addView(state);
+        TextView details=new TextView(theme);
+        details.setPadding(0,dp(6),0,dp(14));
+        details.setText(String.format(Locale.getDefault(),"На устройстве · %.2f%%\n",percent(book,offset))
+                +(autoStatus!=null ? autoStatus : autoEnabled()
+                ? "Только вперёд. При выходе из книги отправляем позицию сразу."
+                : "Войди в профиль для обмена позициями."));
+        form.addView(details);
+        TextView label=new TextView(theme);
+        label.setText("Отправлять после паузы в чтении");
+        form.addView(label);
+        RadioGroup delays=new RadioGroup(theme);
+        delays.setOrientation(RadioGroup.HORIZONTAL);
+        for (int seconds:new int[]{3,5,15}) {
+            RadioButton button=new RadioButton(theme);
+            button.setId(View.generateViewId());
+            button.setText(seconds+" с");
+            button.setMinHeight(dp(48));
+            delays.addView(button,new LinearLayout.LayoutParams(0,-2,1));
+            button.setChecked(syncDelay()==seconds);
+            button.setOnClickListener(v -> {
+                prefs.edit().putInt(scope+"_syncDelay",seconds).apply();
+                if (sender!=null) sender.delaySeconds(seconds);
+            });
+        }
+        form.addView(delays);
+        CheckBox stats=new CheckBox(theme);
+        stats.setMinHeight(dp(48));
+        stats.setText("Учитывать время в BookOrbit");
+        stats.setChecked(tracking());
+        form.addView(stats);
+        TextView summaryTime=new TextView(theme);
+        summaryTime.setText(sessions==null || reading==null ? "Учёт времени отключён."
+                : "Сеанс · "+reading.seconds(SystemClock.elapsedRealtime())+" с · "+sessions.status());
+        form.addView(summaryTime);
+        ScrollView container=new ScrollView(theme);
+        container.addView(form);
+        AlertDialog dialog=builder.setView(container).create();
+        stats.setOnClickListener(v -> {
+            finishReading();
+            prefs.edit().putBoolean(scope+"_readingTime",stats.isChecked()).apply();
+            bindSessions();
+            startReading();
+            summaryTime.setText(stats.isChecked() ? "Учёт времени включён." : "Учёт времени отключён.");
+        });
+        if (autoEnabled()) {
+            Button compare=new Button(theme);
+            compare.setAllCaps(false);
+            compare.setText("Сравнить позиции");
+            compare.setOnClickListener(v -> {
+                dialog.dismiss();
+                comparePositions();
+            });
+            form.addView(compare);
+        }
+        dialog.show();
+    }
+
+    private void reconnectNow() {
+        if (current==null || !autoEnabled() || sender!=null) return;
+        async("Проверка позиции…", () -> new ProgressSync.Session(api,current.fileId,book,
+                current.onlineOnly ? null : file(current.fileId)), session -> {
+            attachSender(session);
+            message("Позиция проверена. Синхронизация продолжится при чтении.");
+        });
     }
 
     private void comparePositions() {
@@ -1149,7 +1329,7 @@ public final class MainActivity extends Activity {
                 : failed ? "Позиция сервера недоступна. Проверь сеть и вход."
                 : remote == null ? "На сервере нет позиции." : "Сервер · " + remote.description();
         String summary = String.format(Locale.US, "Планшет · %.2f%% · %s\n\n%s", percent(book, offset), local, server);
-        AlertDialog.Builder builder = readerDialog().setTitle("Синхронизация").setNegativeButton("Закрыть", null);
+        AlertDialog.Builder builder = readerDialog().setTitle("Сравнение позиций").setNegativeButton("Закрыть", null);
         Context themed = builder.getContext();
         LinearLayout form = new LinearLayout(themed);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -1158,53 +1338,11 @@ public final class MainActivity extends Activity {
         info.setTextSize(16);
         info.setText(summary);
         form.addView(info);
-        CheckBox automatic = new CheckBox(themed);
-        automatic.setMinHeight(dp(48));
-        automatic.setText("Автоотправка страниц · 5 с");
-        automatic.setChecked(autoEnabled());
-        automatic.setEnabled(api != null);
-        form.addView(automatic);
-        if (autoEnabled()) {
-            TextView detail = new TextView(themed);
-            detail.setText(!style.paged ? "Доступно в режиме «Страницы»." :
-                    autoStatus == null ? "Только вперёд. При выходе — сразу." : autoStatus);
-            form.addView(detail);
-        }
-        CheckBox stats = new CheckBox(themed);
-        stats.setMinHeight(dp(48));
-        stats.setText("Учитывать время в BookOrbit");
-        stats.setChecked(tracking());
-        form.addView(stats);
-        TextView summaryTime = new TextView(themed);
-        summaryTime.setText(sessions == null ? "Учёт и отправка сеансов выключены." :
-                "Сеанс: " + reading.seconds(SystemClock.elapsedRealtime()) + " с · " + sessions.status()
-                + "\nОт 10 с. Пауза через 5 минут без действий. Позиция не отправляется со статистикой.");
-        form.addView(summaryTime);
-        ScrollView container = new ScrollView(themed);
+        ScrollView container=new ScrollView(themed);
         container.addView(form);
-        AlertDialog dialog = builder.setView(container).create();
-        stats.setOnClickListener(v -> {
-            if (reading != null) reading.pause(SystemClock.elapsedRealtime());
-            reading = null;
-            prefs.edit().putBoolean(scope + "_readingTime", stats.isChecked()).apply();
-            bindSessions();
-            startReading();
-            dialog.dismiss();
-            message(stats.isChecked() ? "Учёт времени включён." :
-                    "Учёт и отправка приостановлены. Очередь останется до повторного включения.");
-        });
-        automatic.setOnClickListener(v -> {
-            if (!automatic.isChecked()) {
-                if (sender != null) sender.stop();
-                sender = null;
-                autoStatus = null;
-                prefs.edit().putBoolean(scope + "_autoPage", false).apply();
-                message("Автоотправка выключена.");
-            } else enableAuto();
-            dialog.dismiss();
-        });
-        if (autoEnabled() && sender == null) {
-            addSyncButton(form, dialog, "Возобновить для этой книги", this::enableAuto);
+        AlertDialog dialog=builder.setView(container).create();
+        if (autoEnabled() && sender==null) {
+            addSyncButton(form,dialog,"Проверить и продолжить",this::reconnectNow);
         }
         if (remote != null) addSyncButton(form, dialog, "↓ С сервера", () ->
                 readerDialog().setTitle("Перейти к позиции сервера?")

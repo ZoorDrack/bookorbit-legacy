@@ -14,6 +14,10 @@ final class ShelfView extends LinearLayout {
     private static final int MATCH=LayoutParams.MATCH_PARENT, WRAP=LayoutParams.WRAP_CONTENT;
     final GridView grid;
     final TextView title;
+    GridView reading;
+    private TextView readingState, reload, footerStatus;
+    private final FrameLayout header;
+    private final java.util.ArrayList<Entry> ongoing = new java.util.ArrayList<>();
 
     private final List<Entry> rows;
 
@@ -21,7 +25,12 @@ final class ShelfView extends LinearLayout {
         final String name, byline, detail;
         final int symbol;
         final Runnable action;
+        final double progress;
         Entry(int symbol,String name,String byline,String detail,Runnable action) {
+            this(symbol,name,byline,detail,action,-1);
+        }
+        Entry(int symbol,String name,String byline,String detail,Runnable action,double progress) {
+            this.progress=progress;
             this.symbol=symbol;
             this.name=name;
             this.byline=byline;
@@ -37,7 +46,7 @@ final class ShelfView extends LinearLayout {
         setOrientation(VERTICAL);
         setBackgroundColor(PAPER);
         final LinearLayout heading=new LinearLayout(context);
-        FrameLayout header=new FrameLayout(context) {
+        header=new FrameLayout(context) {
             @Override protected void onMeasure(int ws,int hs) {
                 // Background art fills the heading, never the entire window.
                 heading.measure(ws,MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
@@ -88,19 +97,7 @@ final class ShelfView extends LinearLayout {
         header.addView(heading,new FrameLayout.LayoutParams(MATCH,WRAP));
         addView(header,MATCH,WRAP);
 
-        grid=new GridView(context);
-        grid.setNumColumns(GridView.AUTO_FIT);
-        grid.setColumnWidth(dp(310));
-        grid.setHorizontalSpacing(dp(12));
-        grid.setVerticalSpacing(dp(10));
-        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        grid.setPadding(dp(14),dp(14),dp(14),dp(16));
-        grid.setClipToPadding(false);
-        grid.setScrollBarStyle(SCROLLBARS_OUTSIDE_OVERLAY);
-        grid.setSelector(new ColorDrawable(Color.TRANSPARENT));
-        grid.setCacheColorHint(Color.TRANSPARENT);
-        grid.setAdapter(new Cards());
-        grid.setOnItemClickListener((parent,view,index,id) -> rows.get(index).action.run());
+        grid=makeGrid(items);
         if (items.isEmpty()) {
             ScrollView scroll=new ScrollView(context);
             scroll.setFillViewport(true);
@@ -120,8 +117,98 @@ final class ShelfView extends LinearLayout {
         } else addView(grid,new LayoutParams(MATCH,0,1));
     }
 
+    private GridView makeGrid(List<Entry> rows) {
+        GridView grid=new GridView(getContext());
+        grid.setNumColumns(GridView.AUTO_FIT);
+        grid.setColumnWidth(dp(310));
+        grid.setHorizontalSpacing(dp(12));
+        grid.setVerticalSpacing(dp(10));
+        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        grid.setPadding(dp(14),dp(14),dp(14),dp(16));
+        grid.setClipToPadding(false);
+        grid.setScrollBarStyle(SCROLLBARS_OUTSIDE_OVERLAY);
+        grid.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        grid.setCacheColorHint(Color.TRANSPARENT);
+        grid.setAdapter(new Cards(rows));
+        grid.setOnItemClickListener((parent,view,index,id) -> rows.get(index).action.run());
+        return grid;
+    }
+
+    // Keep all three destinations reachable above the independently scrollable reading shelf.
+    void homeActions(Runnable refresh) {
+        grid.setNumColumns(rows.size());
+        grid.setHorizontalSpacing(dp(7));
+        grid.setPadding(dp(12),dp(10),dp(12),dp(4));
+        int height=dp(42)+text("",13,INK,false).getLineHeight();
+        grid.setLayoutParams(new LayoutParams(MATCH,height+dp(14)));
+        grid.setAdapter(new BaseAdapter() {
+            @Override public int getCount() { return rows.size(); }
+            @Override public Entry getItem(int i) { return rows.get(i); }
+            @Override public long getItemId(int i) { return i; }
+            @Override public View getView(int i,View recycled,ViewGroup parent) {
+                Entry e=getItem(i);
+                TextView t=recycled==null ? text("",13,TEAL,false) : (TextView)recycled;
+                t.setText(e.symbol==LoginSymbol.DOWNLOAD ? "Скачанные" :
+                        e.name.startsWith("Выйти") ? "Выйти" : e.name);
+                t.setMaxLines(1);
+                t.setContentDescription(e.name);
+                t.setCompoundDrawablesWithIntrinsicBounds(null,new LoginSymbol(e.symbol,dp(22),TEAL),null,null);
+                t.setCompoundDrawablePadding(dp(6));
+                t.setGravity(Gravity.CENTER);
+                t.setBackground(surface(0xfffffefa,0xffdaeee7,12,0xffe6e2d9));
+                t.setLayoutParams(new AbsListView.LayoutParams(MATCH,height));
+                return t;
+            }
+        });
+        LinearLayout row=new LinearLayout(getContext());
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(18),0,dp(12),0);
+        row.addView(text("Читаю сейчас",21,INK,true),new LayoutParams(0,WRAP,1));
+        reload=text("Обновить",14,TEAL,false);
+        reload.setGravity(Gravity.CENTER);
+        reload.setMinHeight(dp(48));
+        reload.setPadding(dp(8),0,dp(8),0);
+        reload.setBackground(surface(0,0xffdcece6,12,0));
+        reload.setOnClickListener(v -> refresh.run());
+        row.addView(reload,WRAP,WRAP);
+        addView(row,2,new LayoutParams(MATCH,WRAP));
+
+        reading=makeGrid(ongoing);
+        reading.setPadding(dp(12),0,dp(12),dp(10));
+        reading.setContentDescription("Читаю сейчас");
+        readingState=text("",15,MUTED,false);
+        readingState.setGravity(Gravity.CENTER);
+        readingState.setPadding(dp(22),0,dp(22),0);
+        FrameLayout body=new FrameLayout(getContext());
+        body.addView(reading,MATCH,MATCH);
+        body.addView(readingState,MATCH,MATCH);
+        reading.setEmptyView(readingState);
+        addView(body,3,new LayoutParams(MATCH,0,1));
+    }
+
+    void updateReading(List<Entry> books,boolean loading,boolean offline) {
+        ongoing.clear();
+        ongoing.addAll(books);
+        ((BaseAdapter)reading.getAdapter()).notifyDataSetChanged();
+        reload.setEnabled(!loading);
+        reload.setText(loading ? "Обновление…" : offline ? "Повторить" : "Обновить");
+        readingState.setText(loading ? "Получаем список из BookOrbit…" :
+                offline ? "Не удалось обновить список. Проверь подключение к BookOrbit." :
+                "Начни читать книгу в формате FB2. Здесь появится твой прогресс.");
+    }
+
+    @Override protected void onMeasure(int ws,int hs) {
+        if (reading!=null) {
+            int height=MeasureSpec.getSize(hs);
+            // Preserve a scrollable card on short landscape screens.
+            header.setVisibility(height<dp(410) ? GONE : VISIBLE);
+            if (footerStatus!=null) footerStatus.setVisibility(height<dp(480) ? GONE : VISIBLE);
+        }
+        super.onMeasure(ws,hs);
+    }
+
     void footer(String caption) {
-        TextView status=text(caption,13,MUTED,false);
+        TextView status=footerStatus=text(caption,13,MUTED,false);
         status.setGravity(Gravity.CENTER);
         status.setPadding(dp(16),dp(6),dp(16),dp(12));
         addView(status,MATCH,WRAP);
@@ -196,7 +283,8 @@ final class ShelfView extends LinearLayout {
     private final class Card extends LinearLayout {
         final ShelfArt art;
         final TextView name, byline, detail;
-        Card(boolean book) {
+        final ProgressBar progress;
+        Card(boolean book, boolean tracking) {
             super(ShelfView.this.getContext());
             setGravity(Gravity.CENTER_VERTICAL);
             setBackground(surface(0xfffffefa,0xffdaeee7,15,0xffe6e2d9));
@@ -217,15 +305,31 @@ final class ShelfView extends LinearLayout {
             words.addView(name,MATCH,WRAP);
             words.addView(byline,MATCH,WRAP);
             words.addView(detail,MATCH,WRAP);
+            if (tracking) {
+                progress=new ProgressBar(getContext(),null,android.R.attr.progressBarStyleHorizontal);
+                progress.setIndeterminate(false);
+                progress.setPadding(0,0,0,0);
+                progress.setMax(1000);
+                progress.setProgressDrawable(new ClipDrawable(box(TEAL,2,0),Gravity.LEFT,ClipDrawable.HORIZONTAL));
+                progress.setBackground(box(0xffdeebe5,2,0));
+                LayoutParams rail=new LayoutParams(MATCH,dp(4));
+                rail.topMargin=dp(6);
+                words.addView(progress,rail);
+            } else progress=null;
             addView(words,new LayoutParams(0,WRAP,1));
             ImageView more=new ImageView(getContext());
             more.setImageDrawable(new LoginSymbol(LoginSymbol.NEXT,dp(18),0xff64827d));
             addView(more,dp(18),dp(20));
             int lines=2*name.getLineHeight()+byline.getLineHeight()+dp(24);
             if (book) lines+=detail.getLineHeight()+dp(5);
+            if (tracking) lines+=dp(10);
             setLayoutParams(new AbsListView.LayoutParams(MATCH,Math.max(dp(book ? 102 : 82),lines)));
         }
         void bind(Entry item) {
+            if (progress!=null) {
+                progress.setProgress(Math.round((float)item.progress*10));
+                setContentDescription(item.name+" · "+item.detail);
+            }
             art.bind(item.name,item.symbol);
             name.setText(item.name);
             byline.setText(item.byline);
@@ -236,13 +340,15 @@ final class ShelfView extends LinearLayout {
     }
 
     private final class Cards extends BaseAdapter {
+        private final List<Entry> rows;
+        Cards(List<Entry> rows) { this.rows=rows; }
         @Override public int getCount() { return rows.size(); }
         @Override public Entry getItem(int i) { return rows.get(i); }
         @Override public long getItemId(int i) { return i; }
         @Override public int getViewTypeCount() { return 2; }
         @Override public int getItemViewType(int i) { return getItem(i).symbol==0 ? 0 : 1; }
         @Override public View getView(int i,View recycled,ViewGroup parent) {
-            Card card=recycled==null ? new Card(getItemViewType(i)==0) : (Card)recycled;
+            Card card=recycled==null ? new Card(getItemViewType(i)==0, rows==ongoing) : (Card)recycled;
             card.bind(getItem(i));
             return card;
         }

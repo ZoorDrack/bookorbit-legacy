@@ -6,7 +6,6 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
 import android.view.*;
-import android.view.animation.*;
 import android.widget.*;
 import java.util.Locale;
 
@@ -23,6 +22,7 @@ final class ReaderPane extends FrameLayout {
         void appearance();
         void sync();
         void move(int direction);
+        default PageFlow.Preview peek(int direction) { return null; }
         void scrolled(ScrollView source);
         void undo();
         void light(int value, boolean save);
@@ -46,6 +46,7 @@ final class ReaderPane extends FrameLayout {
     private final NoteMarkers markers;
     private NoteSheet sheet;
     private PictureViewer viewer;
+    final PageTurn turn;
     final ScrollView scroll;
     final TextView text;
 
@@ -66,7 +67,9 @@ final class ReaderPane extends FrameLayout {
         text = new TextView(context);
         style.applyText(text);
         scroll.addView(text, new ScrollView.LayoutParams(-1, -2));
-        paper.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        turn = new PageTurn(context,style);
+        turn.addView(scroll,new LayoutParams(-1,-1));
+        paper.addView(turn, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout footer = row();
         footer.setPadding(dp(style.margin), 0, dp(style.margin), dp(6));
         int muted = night ? 0xffbdb8ae : 0xff635e54;
@@ -170,17 +173,36 @@ final class ReaderPane extends FrameLayout {
         super.onMeasure(width, height);
     }
 
-    void animateTurn(int direction) {
-        if (!style.animate || !paged) return;
-        float start = direction * scroll.getWidth() * .08f;
-        for (View layer : new View[]{scroll, markers}) {
-            AnimationSet turn = new AnimationSet(true);
-            turn.addAnimation(new TranslateAnimation(start, 0, 0, 0));
-            turn.addAnimation(new AlphaAnimation(.65f, 1));
-            turn.setInterpolator(new DecelerateInterpolator());
-            turn.setDuration(150);
-            layer.startAnimation(turn);
+    boolean turning() { return turn.active(); }
+
+    void redrawPage() {
+        text.invalidate();
+        if (turn.active()) turn.invalidate();
+    }
+
+    private void follow(float dx) {
+        int side=(dx<0 ? 1 : -1)*(mirror ? -1 : 1);
+        if (!turn.dragging(side)) {
+            turn.reset();
+            PageFlow.Preview peek=actions.peek(side);
+            if (peek==null || opened==null) return;
+            // Color the neighboring links independently of the active hit targets.
+            NoteMarkers links=new NoteMarkers(text,scroll,actions::readNote);
+            CharSequence value=links.format(opened,peek.text,peek.start,style.theme==ReaderStyle.NIGHT);
+            value=Hyphens.apply(value,peek.cuts);
+            boolean continues=continues(opened,peek.start+peek.text.length());
+            turn.prepare(side,style.justify ? Prose.align(text,value,scroll.getWidth(),continues) : value);
         }
+        turn.drag(dx);
+    }
+
+    private boolean continues(Fb2 book,int end) {
+        return end<book.pictures.length(book.text) && book.pictures.character(book.text,end)!='\n';
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused) turn.reset();
     }
 
     private int[] cuts=Hyphens.NONE;
@@ -190,11 +212,15 @@ final class ReaderPane extends FrameLayout {
     void display(Fb2 book, CharSequence shown, int start) { display(book,shown,start,null); }
 
     void display(Fb2 book, CharSequence shown, int start,int[] pageCuts) {
-        scroll.clearAnimation();
-        markers.clearAnimation();
+        display(book,shown,start,pageCuts,0);
+    }
+
+    void display(Fb2 book, CharSequence shown, int start,int[] pageCuts,int direction) {
+        if (direction!=0 && paged && style.animate && turn.getWidth()>0)
+            turn.commit(direction,mirror,text.getText());
+        else turn.reset();
         CharSequence value=markers.format(book,shown,start,style.theme==ReaderStyle.NIGHT);
-        int end=start+value.length();
-        boolean continues=end<book.pictures.length(book.text) && book.pictures.character(book.text,end)!='\n';
+        boolean continues=continues(book,start+value.length());
         int width=scroll.getWidth()>0 ? scroll.getWidth() : getResources().getDisplayMetrics().widthPixels;
         cuts=pageCuts;
         if (cuts==null) {
@@ -327,6 +353,7 @@ final class ReaderPane extends FrameLayout {
     boolean isOpen() { return open; }
     void toggle() { if (!overlay()) panels(!open); }
     void panels(boolean visible) {
+        turn.reset();
         open = visible;
         top.setVisibility(open ? VISIBLE : GONE);
         bottom.setVisibility(open ? VISIBLE : GONE);
@@ -462,6 +489,7 @@ final class ReaderPane extends FrameLayout {
             int action = event.getActionMasked();
             float x = event.getX(), y = event.getY();
             if (action == MotionEvent.ACTION_DOWN) {
+                turn.reset();
                 edgeCandidate = style.edge && !open && x < dp(24);
                 downX = x;
                 downY = y;
@@ -469,6 +497,7 @@ final class ReaderPane extends FrameLayout {
                 atStart = !canScrollVertically(-1);
                 atEnd = !canScrollVertically(1);
             } else if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_CANCEL) {
+                turn.reset();
                 single = tap = false;
             }
             if (Math.abs(x-downX) > slop || Math.abs(y-downY) > slop) tap = false;
@@ -510,16 +539,28 @@ final class ReaderPane extends FrameLayout {
                 return true;
             }
             if (paged) {
+                float dx=x-downX, dy=y-downY;
+                if (style.animate && !open && single && !tap && action==MotionEvent.ACTION_MOVE) {
+                    if (Math.abs(dx)>slop && (turn.active() || Math.abs(dx)>Math.abs(dy)*1.5f))
+                        follow(dx);
+                    else if (turn.active()) turn.drag(dx);
+                }
                 if (action == MotionEvent.ACTION_UP && single) {
                     boolean click = tap && event.getEventTime() - event.getDownTime() < ViewConfiguration.getLongPressTimeout();
                     if (open) {
                         if (click) panels(false);
                         return true;
                     }
-                    int direction = ReadingPlace.pageGesture(x, x-downX, y-downY, getWidth(),
-                            Math.max(slop*2, dp(36)), click, mirror);
-                    if (direction != 0) actions.move(direction);
-                    else if (click) performClick();
+                    int threshold=Math.max(slop*2,dp(36));
+                    boolean slow=event.getEventTime()-event.getDownTime()>250;
+                    if (slow && style.animate) threshold=Math.max(threshold,getWidth()/4);
+                    int direction=ReadingPlace.pageGesture(x,dx,dy,getWidth(),threshold,click,mirror);
+                    if (direction!=0) {
+                        if (turn.dragging(direction)) turn.drag(dx);
+                        actions.move(direction);
+                    } else if (click) performClick();
+                    // A rejected gesture or a blocked turn returns to the same anchor.
+                    turn.retract();
                 }
                 return true;
             }

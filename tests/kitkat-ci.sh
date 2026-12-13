@@ -71,7 +71,7 @@ mkdir -p app/build/reports/reader
 preview=app/build/reports/reader/layout-sample.jpg
 sed -n 's/^FB2_PREVIEW //p' "$fixture/report" | tr -d '\r\n' | base64 -d > "$preview"
 file "$preview" | grep -q JPEG
-for key in LOGIN TABLET PROSE SHELVES CATALOG LOCAL; do
+for key in LOGIN TABLET PROSE SHELVES CATALOG LOCAL HOME; do
   preview="app/build/reports/reader/$key.jpg"
   sed -n "s/^${key}_PREVIEW //p" "$fixture/report" | tr -d '\r\n' | base64 -d > "$preview"
   file "$preview" | grep -q JPEG

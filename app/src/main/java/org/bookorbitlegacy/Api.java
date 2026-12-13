@@ -1,6 +1,7 @@
 package org.bookorbitlegacy;
 
 import android.os.Build;
+import android.content.Context;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 import org.xmlpull.v1.XmlPullParser;
@@ -14,6 +15,10 @@ import java.util.*;
 final class Api {
     static final int BOOK_LIMIT = 16 * 1024 * 1024;
     final String base;
+    // A single shared instance also serializes refreshes across Activity recreation.
+    private static Api live;
+    private SessionVault vault;
+    private volatile boolean retired, rejected;
     private volatile String token;
     private volatile String refreshToken;
     private final Object refreshLock = new Object();
@@ -23,6 +28,72 @@ final class Api {
 
     Api(String address) throws IOException {
         base = ServerAddress.normalize(address);
+    }
+
+    Api(String base, int userId, String refreshToken, SessionVault vault) throws IOException {
+        this(base);
+        this.userId = userId;
+        this.refreshToken = refreshToken;
+        this.vault = vault;
+    }
+
+    // No network on startup. A cold session refreshes on its first authenticated call.
+    static synchronized Api restore(Context context) {
+        if (live == null) {
+            try {
+                SessionVault saved = SessionVault.load(context);
+                if (saved != null) live = saved.client();
+            } catch (Exception unavailable) {
+                // A locked or temporarily unavailable keystore must not erase the session.
+                return null;
+            }
+        }
+        return live;
+    }
+
+    boolean remember(Context context) {
+        synchronized (Api.class) {
+            if (retired || userId <= 0 || token == null) return false;
+            if (live == this) return vault != null;
+            if (live != null) live.logout();
+            SessionVault.clear(context);
+            live = this;
+            if (refreshToken == null) return false;
+            try {
+                vault = SessionVault.create(context, base, userId, refreshToken);
+                return true;
+            } catch (Exception unavailable) {
+                return false; // Remain signed in for the life of this process.
+            }
+        }
+    }
+
+    boolean expired() { return rejected || retired; }
+
+    void logout() {
+        synchronized (Api.class) {
+            if (retired) return;
+            retired = true;
+            if (live == this) live = null;
+            if (vault != null) vault.clear();
+            vault = null;
+        }
+        // Never block the UI on a refresh or remote revocation. A rotation already
+        // in flight can finish, but no longer owns the persistent session.
+        new Thread(() -> {
+            synchronized (refreshLock) {
+                try {
+                    JSONObject input = new JSONObject();
+                    if (refreshToken != null) input.put("refreshToken", refreshToken);
+                    request("POST", "auth/logout", input, false, JSON);
+                } catch (Exception offline) {
+                    // Local sign-out already completed.
+                } finally {
+                    token = refreshToken = null;
+                    cookies.getCookieStore().removeAll();
+                }
+            }
+        }).start();
     }
 
     JSONObject login(String user, String password) throws Exception {
@@ -43,16 +114,36 @@ final class Api {
         token = access;
     }
 
+    private void checkSession() throws IOException {
+        if (retired) throw new IOException("Выполнен выход из BookOrbit.");
+        if (rejected) throw new IOException("Сервер отклонил продление сеанса. Войди снова.");
+    }
+
     private void refresh(String expired) throws Exception {
         synchronized (refreshLock) {
+            checkSession();
             if (!Objects.equals(expired, token)) return;
             JSONObject input = new JSONObject();
             if (refreshToken != null) input.put("refreshToken", refreshToken);
             try {
                 acceptTokens(object(request("POST", "auth/refresh", input, false, JSON)));
+                synchronized (Api.class) {
+                    checkSession();
+                    if (vault != null) {
+                        try {
+                            if (!vault.rotate(refreshToken)) throw new IOException();
+                        } catch (Exception unavailable) {
+                            // The old credential has already been consumed. Keep
+                            // the new one in memory, never save it in plaintext.
+                            vault.clear();
+                            vault = null;
+                        }
+                    }
+                }
             } catch (HttpError refused) {
                 if (refused.code != 401 && refused.code != 403) throw refused;
-                throw new IOException("Сервер отклонил продление сеанса. Войди снова через «Другое подключение».", refused);
+                rejected = true;
+                throw new IOException("Сервер отклонил продление сеанса. Войди снова.", refused);
             }
         }
     }
@@ -64,6 +155,11 @@ final class Api {
     JSONObject books(int id, int page) throws Exception {
         JSONObject q = new JSONObject().put("sort", new JSONArray()).put("pagination", new JSONObject().put("page", page).put("size", 50));
         return object(call("POST", "libraries/" + id + "/books", q, true, true));
+    }
+
+    JSONArray continueReading() throws Exception {
+        return object(call("GET", "dashboard/scrollers/continue-reading?limit=50", null, true, true))
+                .getJSONArray("books");
     }
 
     JSONObject book(int id) throws Exception {
@@ -188,6 +284,10 @@ final class Api {
         if (path.endsWith("/progress") && !"GET".equals(method)) {
             throw new IOException("Запись прогресса отключена");
         }
+        if (auth) {
+            checkSession();
+            if (token == null && refreshToken != null) refresh(null);
+        }
         String originalToken = token;
         try {
             return request(method, path, body, auth, reader);
@@ -244,7 +344,11 @@ final class Api {
             configure(c);
             c.setRequestMethod(method);
             c.setRequestProperty("Accept", "*/*");
-            if (auth && token != null) c.setRequestProperty("Authorization", "Bearer " + token);
+            if (auth) {
+                checkSession();
+                String bearer = token;
+                if (bearer != null) c.setRequestProperty("Authorization", "Bearer " + bearer);
+            }
             // Older servers can still issue a cookie instead of native credentials.
             boolean cookieAuth = refreshToken == null && path.startsWith("auth/");
             if (cookieAuth) {

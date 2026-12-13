@@ -57,14 +57,41 @@ final class PageFlow {
     int start() { return edges[current]; }
     int end() { return edges[current+1]; }
 
-    CharSequence displayed() {
-        int stop = end();
+    CharSequence displayed() { return displayed(current); }
+
+    private CharSequence displayed(int page) {
+        int stop = edges[page+1];
         // A terminal newline already occupies the end of the last measured line.
-        if (stop > start() && character(stop-1) == '\n') stop--;
-        return format(start(),stop);
+        if (stop > edges[page] && character(stop-1) == '\n') stop--;
+        return format(edges[page],stop);
+    }
+
+    static final class Preview {
+        final int start;
+        final int[] cuts;
+        final CharSequence text;
+        Preview(int start,int[] cuts,CharSequence text) {
+            this.start=start;
+            this.cuts=cuts;
+            this.text=text;
+        }
+    }
+
+    // Only the edge cache may change during a drag. The current page stays put.
+    Preview peek(int direction) {
+        if (!ensureNeighbor(direction)) return null;
+        int index=current+direction;
+        return new Preview(edges[index],breaks[index],displayed(index));
     }
 
     boolean turn(int direction) {
+        if (!ensureNeighbor(direction)) return false;
+        current+=direction;
+        return true;
+    }
+
+    private boolean ensureNeighbor(int direction) {
+        if (direction!=1 && direction!=-1) return false;
         if (direction > 0) {
             if (end() >= length) return false;
             if (current + 1 == last) {
@@ -79,7 +106,6 @@ final class PageFlow {
                 breaks[last]=measured;
                 last++;
             }
-            current++;
         } else {
             if (start() == 0) return false;
             if (current == first) {
@@ -94,7 +120,6 @@ final class PageFlow {
                 breaks[first-1]=measured;
                 first--;
             }
-            current--;
         }
         return true;
     }

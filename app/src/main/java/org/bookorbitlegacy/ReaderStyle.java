@@ -16,7 +16,7 @@ final class ReaderStyle {
     static final int PAPER = 0, DAY = 1, NIGHT = 2;
     static final int DEFAULT_INDENT = 24;
     int theme = PAPER, font = 22, spacing = 125, margin = 18, vertical = 12, indent = DEFAULT_INDENT;
-    boolean hyphenate = true, justify = true, keepAwake = true, animate;
+    boolean hyphenate = true, justify = true, keepAwake = true, animate = true;
     int brightness = -1;
     boolean sans, edge, status = true, paged = true, mirror, volume;
 
@@ -39,7 +39,7 @@ final class ReaderStyle {
         s.paged = prefs.getBoolean("pages", true);
         s.mirror = prefs.getBoolean("mirror", false);
         s.keepAwake = prefs.getBoolean("keepAwake", true);
-        s.animate = prefs.getBoolean("pageAnimation", false);
+        s.animate = prefs.getBoolean("pageAnimation", true);
         s.volume = prefs.getBoolean("volume", false);
         return s;
     }

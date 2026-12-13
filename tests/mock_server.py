@@ -88,12 +88,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({'accessToken': 'expired-demo', 'refreshToken': 'a' * 64, 'user': {'id': 1}})
             return self.respond({'accessToken': 'demo-test-token', 'user': {'id': 1, 'username': 'demo'}})
         if path == 'auth/refresh' and self.command == 'POST' and getattr(self.server, 'expire_login', False):
-            if body != {'refreshToken': 'a' * 64} or self.headers.get('Cookie') or self.headers.get('Authorization'):
+            if body not in ({'refreshToken': 'a' * 64}, {'refreshToken': 'b' * 64}) or self.headers.get('Cookie') or self.headers.get('Authorization'):
                 return self.respond({'message': 'Invalid refresh'}, 401)
-            return self.respond({'accessToken': 'demo-test-token', 'refreshToken': 'b' * 64})
+            return self.respond({'accessToken': 'demo-test-token',
+                                 'refreshToken': ('b' if body['refreshToken'].startswith('a') else 'a') * 64})
+        if path == 'auth/logout' and self.command == 'POST':
+            return self.respond({})
         if self.headers.get('Authorization') != 'Bearer demo-test-token':
             return self.respond({'message': 'Unauthorized'}, 401)
         if getattr(self.server, 'shelves', False):
+            if path == 'dashboard/scrollers/continue-reading?limit=50' and self.command == 'GET':
+                second = dict(id=8, title='Дорога к маяку', authors=['Андрей Ветров'],
+                              files=[dict(FILE, id=43)], readingProgress=61.25)
+                other = dict(id=9, title='Только EPUB', authors=[],
+                             files=[dict(FILE, id=44, format='epub')], readingProgress=15)
+                return self.respond(dict(books=[dict(CARD, title='Тихая бухта', authors=['Анна Волина'],
+                                                     readingProgress=37.5), second, other], total=3))
             if path == 'libraries' and self.command == 'GET':
                 return self.respond([{'id': i+1, 'name': name, 'bookCount': count}
                                      for i, (name, count) in enumerate([

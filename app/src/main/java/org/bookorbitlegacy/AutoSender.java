@@ -17,6 +17,16 @@ final class AutoSender {
     private ProgressSync.Ticket pending, active;
     private boolean ready, stopped, paused;
     private int anchor;
+    private long delay = DELAY;
+
+    void delaySeconds(int seconds) {
+        delay = 1000L * seconds;
+        if (!stopped && pending != null) {
+            ready=false;
+            ui.removeCallbacks(due);
+            ui.postDelayed(due,delay);
+        }
+    }
 
     AutoSender(ProgressSync.Session session, int at, Listener listener) {
         this.session = session;
@@ -29,7 +39,7 @@ final class AutoSender {
         cancelPending();
         if (at <= anchor) return;
         pending = new ProgressSync.Ticket(at);
-        ui.postDelayed(due, DELAY);
+        ui.postDelayed(due, delay);
     }
 
     void cancelPending() {

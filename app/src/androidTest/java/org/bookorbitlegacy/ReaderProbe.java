@@ -271,9 +271,9 @@ final class ReaderProbe {
         SharedPreferences p=activity.getSharedPreferences("test-layout-options",Context.MODE_PRIVATE);
         p.edit().clear().putInt("indent",0).apply();
         ReaderStyle s=ReaderStyle.read(p);
-        if (!s.keepAwake || s.animate) throw new AssertionError("Reader defaults");
+        if (!s.keepAwake || !s.animate) throw new AssertionError("Reader defaults");
         s.keepAwake=false;
-        s.animate=true;
+        s.animate=false;
         if (s.indent!=24 || !s.justify) throw new AssertionError("Old defaults");
         p.edit().putInt("indent",12).apply();
         if (ReaderStyle.read(p).indent!=12) throw new AssertionError("Lost custom indent");
@@ -281,7 +281,7 @@ final class ReaderProbe {
         s.justify=false;
         s.save(p);
         if (ReaderStyle.read(p).indent!=0 || ReaderStyle.read(p).justify) throw new AssertionError("Explicit zero");
-        if (ReaderStyle.read(p).keepAwake || !ReaderStyle.read(p).animate) throw new AssertionError("Turn settings");
+        if (ReaderStyle.read(p).keepAwake || ReaderStyle.read(p).animate) throw new AssertionError("Turn settings");
         int dp=Math.round(600*activity.getResources().getDisplayMetrics().density);
         for (boolean night : new boolean[]{false,true}) {
             s.theme=night ? ReaderStyle.NIGHT : ReaderStyle.PAPER;
@@ -421,6 +421,7 @@ final class ReaderProbe {
                 .putBoolean("illustrated_readingTime",false).commit()) throw new AssertionError("State");
         activity=(MainActivity)test.startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         await("login and offline access", () -> {
+            if (!(page() instanceof ScrollView)) return false;
             LoginView v=loginView();
             if (!activity.hasWindowFocus() || v.getWidth()==0 || v.other.getWidth()==0) return false;
             if (activity.getCurrentFocus() instanceof EditText || v.password.length()!=0
@@ -526,7 +527,7 @@ final class ReaderProbe {
                 .putBoolean("volume",true).putBoolean("pages",true).putBoolean("pageHint",true)
                 .putBoolean("notes_readingTime",false).commit()) throw new AssertionError("Notes state");
         activity = (MainActivity)test.startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        await("notes home", () -> loginView().other.performClick());
+        await("notes home", () -> page() instanceof ScrollView && loginView().other.performClick());
         selectFirst("notes book");
         await("notes loaded", () -> {
             if (!(page() instanceof ReaderPane)) return false;
@@ -641,7 +642,7 @@ final class ReaderProbe {
                 .putBoolean("pages",false).putBoolean("readerHint",true).putInt(POSITION,start).commit()) throw new AssertionError("Test state");
         Intent intent = new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity = (MainActivity)test.startActivitySync(intent);
-        await("home", () -> loginView().other.performClick());
+        await("home", () -> page() instanceof ScrollView && loginView().other.performClick());
         await("downloaded shelf", () -> {
             ShelfView local=shelf("Скачанные книги",5);
             if (local==null) return false;
@@ -722,6 +723,7 @@ final class ReaderProbe {
             if (prefs.getInt(POSITION,-1) != start || !fixture.text.startsWith(unwrapped(pane),start))
                 throw new AssertionError("Page did not start at anchor");
             if (pane.text.getHeight() > pane.scroll.getHeight()) throw new AssertionError("Partial last line");
+            SwipeProbe.check(pane,prefs,POSITION,start);
             gesture(.9f,.9f);
             int next = prefs.getInt(POSITION,-1);
             if (next <= start) throw new AssertionError("Right tap");
@@ -737,7 +739,7 @@ final class ReaderProbe {
             if (prefs.getInt(POSITION,-1) != start) throw new AssertionError("Swipe under menu");
             if (!pane.getKeepScreenOn() || activity.autoEnabled()) throw new AssertionError("Offline defaults");
             find(pane,"Следующая страница").performClick();
-            if (!pane.isOpen() || pane.scroll.getAnimation()==null || prefs.getInt(POSITION,-1)!=next)
+            if (!pane.isOpen() || !pane.turning() || prefs.getInt(POSITION,-1)!=next)
                 throw new AssertionError("Forward under menu");
             find(pane,"Предыдущая страница").performClick();
             if (!pane.isOpen() || prefs.getInt(POSITION,-1)!=start) throw new AssertionError("Back under menu");
@@ -774,6 +776,7 @@ final class ReaderProbe {
         // Keep the real offline reader in the foreground past BookOrbit's minimum.
         SystemClock.sleep(11000);
         checkLogin(prefs);
+        checkRelaunch(prefs);
         test.runOnMainSync(() -> activity.finish());
     }
 
@@ -1001,6 +1004,58 @@ final class ReaderProbe {
         selectFirst("open demo book");
     }
 
+    private void checkRelaunch(SharedPreferences prefs) {
+        Context app=test.getTargetContext();
+        String scope=prefs.getString("scope","");
+        String key=scope+"_42_offset";
+        int start=prefs.getInt(key,-1);
+        if (start<1) throw new AssertionError("Expected synchronized position before relaunch");
+        test.runOnMainSync(() -> activity.finish());
+        test.waitForIdleSync();
+        activity=(MainActivity)test.startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        await("restore signed in home", () -> {
+            ShelfView menu=shelf("Главное меню",3);
+            if (menu==null || menu.grid.getChildCount()<3 || menu.reading.getChildCount()==0) return false;
+            return menu.grid.performItemClick(menu.grid.getChildAt(1),1,1);
+        });
+        await("cached books signed in", () -> shelf("Скачанные книги",1)!=null);
+        selectFirst("open downloaded FB2");
+        await("cached automatic session", () -> {
+            if (!(page() instanceof ReaderPane)) return false;
+            pane=(ReaderPane)page();
+            return pane.text.length()>0 && activity.syncingBook() && prefs.getInt(key,-1)==start;
+        });
+        test.waitForIdleSync();
+        readerCommand("Синхронизация");
+        dialogButton("3 с");
+        dialogButton("Закрыть");
+        await("sync settings only", () -> {
+            if (!activity.hasWindowFocus() || prefs.getInt(scope+"_syncDelay",0)!=3) return false;
+            if (!activity.syncingBook() || !pane.isOpen()) throw new AssertionError("Lost automatic session");
+            return find(pane,"Следующая страница").performClick();
+        });
+        int next=prefs.getInt(key,-1);
+        if (next<=start) throw new AssertionError("Did not advance in downloaded book");
+        SystemClock.sleep(3900);
+        try {
+            int remote=fixture.positions.resolve(Api.restore(app).progress(42).getString("cfi"),fixture.text);
+            if (remote!=next) throw new AssertionError("Download progress was not sent "+remote+" vs "+next);
+        } catch (Exception ex) { throw new AssertionError(ex); }
+        test.runOnMainSync(() -> {
+            activity.onBackPressed();
+            activity.onBackPressed();
+        });
+        await("back to downloads", () -> shelf("Скачанные книги",1)!=null);
+        test.runOnMainSync(() -> activity.onBackPressed());
+        await("logout action", () -> {
+            ShelfView menu=shelf("Главное меню",3);
+            return menu!=null && menu.grid.getChildCount()==3 && menu.grid.performItemClick(menu.grid.getChildAt(2),2,2);
+        });
+        dialogButton("Выйти");
+        await("explicit logout", () -> page() instanceof ScrollView && !prefs.contains("scope"));
+        if (Api.restore(app)!=null) throw new AssertionError("Still signed in");
+    }
+
     private void checkLogin(SharedPreferences prefs) {
         await("leave reader", () -> {
             activity.onBackPressed();
@@ -1054,6 +1109,15 @@ final class ReaderProbe {
         await("login returned full height", () -> page() instanceof LinearLayout && visibleHeight() >= full[0]-2
                 && !(activity.getCurrentFocus() instanceof EditText));
         if (offline.count() == 0) throw new AssertionError("Login flushed another profile");
+        await("continue reading", () -> {
+            ShelfView menu=shelf("Главное меню",3);
+            if (menu==null || menu.reading.getCount()!=2 || menu.reading.getChildCount()<1) return false;
+            if (!String.valueOf(menu.reading.getChildAt(0).getContentDescription()).contains("37,5"))
+                throw new AssertionError("Missing server progress");
+            capture(report,menu,360,"HOME");
+            return true;
+        });
+        selectFirst("main libraries");
         browseShelves();
         await("reader after login", () -> {
             if (!(page() instanceof ReaderPane)) return false;
@@ -1068,7 +1132,7 @@ final class ReaderProbe {
             String key=prefs.getString("scope","")+"_autoPage";
             if (!activity.autoEnabled()) throw new AssertionError("Automatic position default");
             prefs.edit().putBoolean(key,false).apply();
-            if (activity.autoEnabled()) throw new AssertionError("Explicit opt out");
+            if (!activity.autoEnabled() || !activity.syncingBook()) throw new AssertionError("Stale opt out");
             prefs.edit().remove(key).apply();
             tap();
             return find(pane,"Оформление").performClick();
