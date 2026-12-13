@@ -42,9 +42,11 @@ jobs:
             exit 0
           fi
           umask 077
-          mkdir -p "$HOME/.android"
-          printf '%s' "$STORE" | base64 --decode > "$HOME/.android/debug.keystore"
+          key="$RUNNER_TEMP/legacy-debug.jks"
+          printf '%s' "$STORE" | base64 --decode > "$key"
           unset STORE
+          echo "LEGACY_DEBUG_STORE=$key" >> "$GITHUB_ENV"
+          keytool -exportcert -alias androiddebugkey -keystore "$key" -storepass android | sha256sum
           echo 'available=true' >> "$GITHUB_OUTPUT"
       - name: Build, test and lint
         run: gradle --no-daemon --continue :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
@@ -73,7 +75,7 @@ jobs:
         run: bash tests/kitkat-ci.sh
       - name: Remove temporary debug identity
         if: always()
-        run: rm -f "$HOME/.android/debug.keystore"
+        run: rm -f "$RUNNER_TEMP/legacy-debug.jks"
       - uses: actions/upload-artifact@v6
         if: steps.identity.outputs.available == 'true' && success()
         with:

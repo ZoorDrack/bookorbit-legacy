@@ -11,11 +11,18 @@ import android.widget.SeekBar;
 class BookSeekBar extends SeekBar {
     private final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float density;
+    private final int fill, rail;
     static final int BLUE=0xff70d5ff;
     static final int TRACK=0xff617773;
 
     BookSeekBar(Context context,int inset) {
+        this(context,inset,BLUE,TRACK);
+    }
+
+    BookSeekBar(Context context,int inset,int fill,int rail) {
         super(context);
+        this.fill=fill;
+        this.rail=rail;
         density=getResources().getDisplayMetrics().density;
         setLayoutDirection(LAYOUT_DIRECTION_LTR);
         setBackground(null);
@@ -32,14 +39,14 @@ class BookSeekBar extends SeekBar {
         float start=getPaddingLeft(), end=getWidth()-getPaddingRight();
         float y=getHeight()*.5f;
         float x=start+(end-start)*(getProgress()/(float)Math.max(1,getMax()));
-        brush.setColor(TRACK);
+        brush.setColor(rail);
         canvas.drawLine(start,y,end,y,brush);
-        brush.setColor(BLUE);
+        brush.setColor(fill);
         canvas.drawLine(start,y,x,y,brush);
         if (isPressed() || isFocused()) {
-            brush.setColor(0x4470d5ff);
+            brush.setColor(0x44000000 | (fill & 0x00ffffff));
             canvas.drawCircle(x,y,15*density,brush);
-            brush.setColor(BLUE);
+            brush.setColor(fill);
         }
         canvas.drawCircle(x,y,(isPressed() ? 9 : 7)*density,brush);
     }

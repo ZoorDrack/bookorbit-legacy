@@ -15,11 +15,12 @@ final class ReaderSettings {
     private static final String SAMPLE = "Сквозь ветви падал утренний свет. За рекой начинался лес.\n"
             + "У самой воды стояла лодка. На берегу ещё хранились следы ночного дождя.";
     private final Dialog dialog;
+    final LinearLayout root;
     private final Context context;
     private final TextView preview;
     private final LinearLayout controls;
     private final ScrollView scroller, sample;
-    private final int accent, selected, normal, ink;
+    private final int accent, selected, normal, ink, rail;
     private ReaderStyle draft;
     private int tab;
 
@@ -34,9 +35,10 @@ final class ReaderSettings {
         context = dialog.getContext();
         ink = night ? 0xffe6e5df : 0xff213834;
         accent = night ? 0xffebc383 : 0xff205d51;
+        rail = night ? 0xff696e6d : 0xffb7c8c3;
         normal = night ? 0xff303634 : 0xffe6eae5;
         selected = night ? 0xff366359 : 0xff205d51;
-        LinearLayout root = column();
+        root = column();
         root.setBackgroundColor(night ? 0xff181b1a : 0xfffaf9f5);
         LinearLayout tabs = row();
         choices(tabs, new String[]{"Текст","Экран","Листание"}, 0, choice -> {
@@ -151,7 +153,7 @@ final class ReaderSettings {
 
     private void slider(String name, String unit, int min, int max, int step, int value, Set change) {
         TextView caption = label(name + "   " + value + unit);
-        SeekBar seek = new SeekBar(context);
+        SeekBar seek = new BookSeekBar(context,dp(16),accent,rail);
         seek.setContentDescription(name);
         seek.setMax((max-min)/step);
         seek.setProgress((value-min)/step);
@@ -200,6 +202,7 @@ final class ReaderSettings {
             });
             if (draft.brightness >= 0)
                 slider("Яркость книги"," %",5,100,1,draft.brightness,v -> draft.brightness = v);
+            option("Не выключать экран при чтении",draft.keepAwake,v -> draft.keepAwake = v==1);
         } else {
             label("Режим чтения");
             LinearLayout modes = row();
@@ -209,6 +212,7 @@ final class ReaderSettings {
             });
             controls.addView(modes);
             if (draft.paged) {
+                option("Анимация перелистывания",draft.animate,v -> draft.animate = v==1);
                 option("Зеркальные касания и свайпы",draft.mirror,v -> draft.mirror = v==1);
                 option("Листать клавишами громкости",draft.volume,v -> draft.volume = v==1);
             }

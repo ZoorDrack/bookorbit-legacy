@@ -110,6 +110,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        if (pane != null) pane.setKeepScreenOn(style.keepAwake);
         updateClock(hasWindowFocus());
         timer.post(checkpoint);
     }
@@ -123,6 +124,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        if (pane != null) pane.setKeepScreenOn(false);
         if (login != null) login.reveal(false);
         timer.removeCallbacks(checkpoint);
         updateClock(false);
@@ -276,7 +278,7 @@ public final class MainActivity extends Activity {
         items.add(new ShelfView.Entry(LoginSymbol.DOWNLOAD, "Скачанные книги", "Чтение без сети", "", ready(this::offline)));
         items.add(new ShelfView.Entry(LoginSymbol.SWITCH, "Другое подключение", "Сменить сервер или пользователя", "", ready(this::loginScreen)));
         ShelfView menu = new ShelfView(this, "Главное меню", api.base, null, null, "", 0, null, items, "");
-        menu.footer("BookOrbit Legacy 0.0.16" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
+        menu.footer("BookOrbit Legacy 0.0.17" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
         showShelf("home", menu);
     }
 
@@ -768,6 +770,7 @@ public final class MainActivity extends Activity {
                 }
             }
         });
+        pane.setKeepScreenOn(resumed && style.keepAwake);
         pane.pages(style.paged, style.mirror);
         text = pane.text;
         scroll = pane.scroll;
@@ -824,8 +827,8 @@ public final class MainActivity extends Activity {
         else pane.note(label,value,bottom);
     }
 
-    private boolean autoEnabled() {
-        return api != null && prefs.getBoolean(scope + "_autoPage", false);
+    boolean autoEnabled() {
+        return api != null && prefs.getBoolean(scope + "_autoPage", true);
     }
 
     private void attachSender(ProgressSync.Session session) {
@@ -897,10 +900,12 @@ public final class MainActivity extends Activity {
 
     private void jump(int at) { jump(at, 0); }
 
-    private void jump(int at, int highlightLength) {
+    private void jump(int at, int highlightLength) { jump(at, highlightLength, true); }
+
+    private void jump(int at, int highlightLength, boolean closePanels) {
         if (pane == null || restoring) return;
         at = clamp(at);
-        pane.panels(false);
+        if (closePanels) pane.panels(false);
         visualStart=highlightLength>0 ? book.pictures.visual(at,true) : -1;
         navigation.select(at, highlightLength);
         if (sender != null) sender.cancelPending();
@@ -912,29 +917,27 @@ public final class MainActivity extends Activity {
         if (restoring || busy || pane.overlay()) return;
         if (style.paged) {
             if (pages == null) return;
-            pane.panels(false);
             if (!pages.turn(direction)) {
                 message(direction > 0 ? "Конец книги" : "Начало книги");
                 return;
             }
             int previousOffset=offset;
             showPage();
+            pane.animateTurn(direction);
             if (sender != null && previousOffset!=offset) sender.moved(offset);
             return;
         }
         if (direction > 0) {
-            if (chunkEnd < book.text.length()) jump(chunkEnd);
+            if (chunkEnd < book.text.length()) jump(chunkEnd, 0, false);
             else {
-                pane.panels(false);
                 scroll.fullScroll(View.FOCUS_DOWN);
                 message("Конец книги");
             }
         } else if (chunkStart > 0) {
-            pane.panels(false);
             returnOffset = offset;
             renderAt(chunkStart - 1, true);
         } else {
-            jump(0);
+            jump(0, 0, false);
         }
     }
 

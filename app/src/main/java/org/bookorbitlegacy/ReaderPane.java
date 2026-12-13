@@ -6,6 +6,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
 import android.view.*;
+import android.view.animation.*;
 import android.widget.*;
 import java.util.Locale;
 
@@ -30,7 +31,7 @@ final class ReaderPane extends FrameLayout {
     private static final int CREAM = 0xfffcf6e8;
     private static final int GOLD = 0xffefc480;
     private final int bar;
-    private final LinearLayout top, bottom;
+    private final LinearLayout top, bottom, heading;
     private final TextView chapter, percent, caption, status;
     private final View previous, next, backtrack, progress;
     private final Actions actions;
@@ -82,7 +83,7 @@ final class ReaderPane extends FrameLayout {
         top.setBackgroundColor(bar);
         top.setClickable(true);
         top.addView(icon(BACK, "К списку книг", actions::leave), square());
-        LinearLayout heading = column();
+        heading = column();
         heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = line(16, CREAM);
         title.setText(name.split("\n", 2)[0]);
@@ -94,6 +95,7 @@ final class ReaderPane extends FrameLayout {
         top.addView(icon(SEARCH, "Поиск по книге", actions::search), square());
         top.addView(icon(MARK, "Закладки", actions::bookmarks), square());
         top.addView(icon(TOC, "Оглавление", actions::contents), square());
+        top.addView(icon(SYNC, "Синхронизация", actions::sync), square());
         top.addView(command("Аа", 21, "Оформление", actions::appearance), square());
         addView(top, new LayoutParams(-1, dp(56), Gravity.TOP));
 
@@ -148,9 +150,9 @@ final class ReaderPane extends FrameLayout {
         next = icon(NEXT, "К следующему фрагменту", () -> actions.move(1));
         backtrack = icon(UNDO, "Вернуться к прежнему месту", actions::undo);
         nav.addView(previous, square());
+        nav.addView(new Space(context), fill());
         nav.addView(backtrack, square());
-        nav.addView(command("Синхронизация", 15, "Синхронизация", actions::sync),
-                new LinearLayout.LayoutParams(0, dp(48), 1));
+        nav.addView(new Space(context), fill());
         nav.addView(next, square());
         bottom.addView(nav);
         addView(bottom, new LayoutParams(-1, -2, Gravity.BOTTOM));
@@ -162,7 +164,28 @@ final class ReaderPane extends FrameLayout {
         panels(false);
     }
 
+    @Override protected void onMeasure(int width, int height) {
+        // Leave the weighted spacer in place on phones with no room for a title.
+        heading.setVisibility(MeasureSpec.getSize(width) < dp(392) ? INVISIBLE : VISIBLE);
+        super.onMeasure(width, height);
+    }
+
+    void animateTurn(int direction) {
+        if (!style.animate || !paged) return;
+        float start = direction * scroll.getWidth() * .08f;
+        for (View layer : new View[]{scroll, markers}) {
+            AnimationSet turn = new AnimationSet(true);
+            turn.addAnimation(new TranslateAnimation(start, 0, 0, 0));
+            turn.addAnimation(new AlphaAnimation(.65f, 1));
+            turn.setInterpolator(new DecelerateInterpolator());
+            turn.setDuration(150);
+            layer.startAnimation(turn);
+        }
+    }
+
     void display(Fb2 book, CharSequence shown, int start) {
+        scroll.clearAnimation();
+        markers.clearAnimation();
         CharSequence value=markers.format(book,shown,start,style.theme==ReaderStyle.NIGHT);
         int end=start+value.length();
         boolean continues=end<book.pictures.length(book.text) && book.pictures.character(book.text,end)!='\n';
@@ -346,7 +369,7 @@ final class ReaderPane extends FrameLayout {
         button.setOnClickListener(v -> run.run());
     }
 
-    private static final int BACK = 0, TOC = 1, PREVIOUS = 2, NEXT = 3, UNDO = 4, MARK = 5, SEARCH = 6;
+    private static final int BACK = 0, TOC = 1, PREVIOUS = 2, NEXT = 3, UNDO = 4, MARK = 5, SEARCH = 6, SYNC = 7;
     private View icon(final int kind, String description, Runnable run) {
         final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
         pen.setStyle(Paint.Style.STROKE);
@@ -359,7 +382,14 @@ final class ReaderPane extends FrameLayout {
                 canvas.translate(getWidth() / 2f, getHeight() / 2f);
                 float unit = getResources().getDisplayMetrics().density;
                 canvas.scale(unit, unit);
-                if (kind == SEARCH) {
+                if (kind == SYNC) {
+                    for (int i = 0; i < 2; i++) {
+                        canvas.drawArc(orbit, 195, 135, false, pen);
+                        canvas.drawLine(7.8f, -4.5f, 7.8f, -10, pen);
+                        canvas.drawLine(7.8f, -4.5f, 2.3f, -4.5f, pen);
+                        canvas.rotate(180);
+                    }
+                } else if (kind == SEARCH) {
                     canvas.drawCircle(-2, -2, 7, pen);
                     canvas.drawLine(3, 3, 10, 10, pen);
                 } else if (kind == MARK) {
@@ -388,6 +418,7 @@ final class ReaderPane extends FrameLayout {
                 }
                 canvas.restore();
             }
+            final RectF orbit = new RectF(-9, -9, 9, 9);
             final RectF curve = new RectF(-2.5f, -3, 8.5f, 8);
         };
         icon.setWillNotDraw(false);

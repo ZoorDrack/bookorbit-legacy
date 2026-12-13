@@ -16,7 +16,7 @@ final class ReaderStyle {
     static final int PAPER = 0, DAY = 1, NIGHT = 2;
     static final int DEFAULT_INDENT = 24;
     int theme = PAPER, font = 22, spacing = 125, margin = 18, vertical = 12, indent = DEFAULT_INDENT;
-    boolean justify = true;
+    boolean justify = true, keepAwake = true, animate;
     int brightness = -1;
     boolean sans, edge, status = true, paged = true, mirror, volume;
 
@@ -37,6 +37,8 @@ final class ReaderStyle {
         s.status = prefs.getBoolean("readerStatus", true);
         s.paged = prefs.getBoolean("pages", true);
         s.mirror = prefs.getBoolean("mirror", false);
+        s.keepAwake = prefs.getBoolean("keepAwake", true);
+        s.animate = prefs.getBoolean("pageAnimation", false);
         s.volume = prefs.getBoolean("volume", false);
         return s;
     }
@@ -46,6 +48,7 @@ final class ReaderStyle {
                 .putInt("margin", margin).putInt("vertical", vertical).putInt("indent", indent).putBoolean("justify", justify)
                 .putInt("brightness", brightness).putBoolean("sans", sans).putBoolean("edge", edge)
                 .putBoolean("readerStatus", status).putBoolean("pages", paged)
+                .putBoolean("keepAwake", keepAwake).putBoolean("pageAnimation", animate)
                 .putBoolean("mirror", mirror).putBoolean("volume", volume).apply();
     }
 

@@ -72,7 +72,7 @@ final class ReaderProbe {
         return y >= 0 && y < pane.scroll.getHeight();
     }
 
-    private static void layout(ReaderPane target, int width, int height) {
+    private static void layout(View target, int width, int height) {
         target.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
         target.layout(0,0,width,height);
@@ -158,12 +158,12 @@ final class ReaderProbe {
         report.putString("geometry","PROSE_METRICS width="+available+" indent="+tv.getLayout().getPrimaryHorizontal(0)
                 +" lineEnd="+tv.getLayout().getLineRight(1)+" slider="+bar.getWidth()+"x"+bar.getHeight()
                 +" padding="+bar.getPaddingLeft());
-        checkSlider(bar);
+        checkSlider(bar,BookSeekBar.BLUE,BookSeekBar.TRACK);
         checkTextPreferences();
         checkProse(target,style,page,width,height,indent);
     }
 
-    private void checkSlider(SeekBar bar) {
+    private void checkSlider(SeekBar bar, int fill, int rail) {
         int initial=bar.getProgress(), w=bar.getWidth(), h=bar.getHeight();
         android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(w,h,android.graphics.Bitmap.Config.ARGB_8888);
         android.graphics.Canvas canvas=new android.graphics.Canvas(image);
@@ -174,8 +174,8 @@ final class ReaderProbe {
             int x=bar.getPaddingLeft()+Math.round((w-bar.getPaddingLeft()-bar.getPaddingRight())*(value/(float)bar.getMax()));
             int y=h/2, delta=Math.round(5*activity.getResources().getDisplayMetrics().density);
             int track=value==bar.getMax() ? w/4 : w*3/4;
-            int color=value==bar.getMax() ? BookSeekBar.BLUE : BookSeekBar.TRACK;
-            if (image.getPixel(x,y-delta)!=BookSeekBar.BLUE || image.getPixel(x,y+delta)!=BookSeekBar.BLUE
+            int color=value==bar.getMax() ? fill : rail;
+            if (image.getPixel(x,y-delta)!=fill || image.getPixel(x,y+delta)!=fill
                     || image.getPixel(track,y)!=color || image.getPixel(track,y+delta)!=0)
                 throw new AssertionError("Slider center "+x+","+y+" progress "+value);
         }
@@ -225,6 +225,9 @@ final class ReaderProbe {
         SharedPreferences p=activity.getSharedPreferences("test-layout-options",Context.MODE_PRIVATE);
         p.edit().clear().putInt("indent",0).apply();
         ReaderStyle s=ReaderStyle.read(p);
+        if (!s.keepAwake || s.animate) throw new AssertionError("Reader defaults");
+        s.keepAwake=false;
+        s.animate=true;
         if (s.indent!=24 || !s.justify) throw new AssertionError("Old defaults");
         p.edit().putInt("indent",12).apply();
         if (ReaderStyle.read(p).indent!=12) throw new AssertionError("Lost custom indent");
@@ -232,6 +235,22 @@ final class ReaderProbe {
         s.justify=false;
         s.save(p);
         if (ReaderStyle.read(p).indent!=0 || ReaderStyle.read(p).justify) throw new AssertionError("Explicit zero");
+        if (ReaderStyle.read(p).keepAwake || !ReaderStyle.read(p).animate) throw new AssertionError("Turn settings");
+        int dp=Math.round(600*activity.getResources().getDisplayMetrics().density);
+        for (boolean night : new boolean[]{false,true}) {
+            s.theme=night ? ReaderStyle.NIGHT : ReaderStyle.PAPER;
+            s.brightness=40;
+            s.save(p);
+            LinearLayout root=new ReaderSettings(activity,p,ignored -> {}).root;
+            int fill=night ? 0xffebc383 : 0xff205d51, rail=night ? 0xff696e6d : 0xffb7c8c3;
+            layout(root,dp,dp*2);
+            for (String name : new String[]{"Отступ первой строки","Размер шрифта","Межстрочный интервал",
+                    "Поля по бокам","Поля сверху и снизу"})
+                checkSlider((SeekBar)find(root,name),fill,rail);
+            ((ViewGroup)root.getChildAt(0)).getChildAt(1).performClick();
+            layout(root,dp,dp*2);
+            checkSlider((SeekBar)find(root,"Яркость книги"),fill,rail);
+        }
     }
 
     private Fb2 fixture;
@@ -606,7 +625,7 @@ final class ReaderProbe {
                 throw new AssertionError("Overlay moved the viewport");
             return next.performClick();
         });
-        await("new window", () -> !pane.isOpen() && prefs.getInt(POSITION,0) == 9000);
+        await("new window", () -> pane.isOpen() && prefs.getInt(POSITION,0) == 9000);
         test.waitForIdleSync();
         await("backtrack", () -> {
             if (!pane.isOpen()) tap();
@@ -644,7 +663,7 @@ final class ReaderProbe {
     }
 
     private void checkPages(SharedPreferences prefs, int start) {
-        prefs.edit().putBoolean("pages",true).putBoolean("volume",true)
+        prefs.edit().putBoolean("pages",true).putBoolean("volume",true).putBoolean("pageAnimation",true)
                 .putBoolean("pageHint",true).putInt("font",40).apply();
         selectFirst("reopen paginated");
         await("first page", () -> {
@@ -670,6 +689,12 @@ final class ReaderProbe {
             tap();
             gesture(.8f,.2f);
             if (prefs.getInt(POSITION,-1) != start) throw new AssertionError("Swipe under menu");
+            if (!pane.getKeepScreenOn() || activity.autoEnabled()) throw new AssertionError("Offline defaults");
+            find(pane,"Следующая страница").performClick();
+            if (!pane.isOpen() || pane.scroll.getAnimation()==null || prefs.getInt(POSITION,-1)!=next)
+                throw new AssertionError("Forward under menu");
+            find(pane,"Предыдущая страница").performClick();
+            if (!pane.isOpen() || prefs.getInt(POSITION,-1)!=start) throw new AssertionError("Back under menu");
             pane.panels(false);
             return true;
         });
@@ -994,17 +1019,24 @@ final class ReaderProbe {
         });
         test.waitForIdleSync();
         await("open settings", () -> {
+            String key=prefs.getString("scope","")+"_autoPage";
+            if (!activity.autoEnabled()) throw new AssertionError("Automatic position default");
+            prefs.edit().putBoolean(key,false).apply();
+            if (activity.autoEnabled()) throw new AssertionError("Explicit opt out");
+            prefs.edit().remove(key).apply();
             tap();
             return find(pane,"Оформление").performClick();
         });
         dialogButton("Экран");
         dialogButton("Ночь");
         dialogButton("Яркость жестом вдоль левого края");
+        dialogButton("Не выключать экран при чтении");
         dialogButton("Применить");
         await("applied reader settings", () -> {
             if (!(page() instanceof ReaderPane) || page()==pane || !prefs.getBoolean("edge",false)) return false;
             ReaderPane updated = (ReaderPane)page();
             if (updated.text.length()==0) return false;
+            if (updated.getKeepScreenOn()) throw new AssertionError("Screen option ignored");
             if (updated.text.getCurrentTextColor()!=0xffd8d8d8
                     || !updated.text.getText().toString().equals(pane.text.getText().toString()))
                 throw new AssertionError("Theme or current page");

@@ -6,9 +6,19 @@ android {
         applicationId 'org.bookorbitlegacy'
         minSdk 19
         targetSdk 34
-        versionCode 16
-        versionName '0.0.16'
+        versionCode 17
+        versionName '0.0.17'
         testInstrumentationRunner 'org.bookorbitlegacy.KitKatProbe'
+    }
+    def debugStore = System.getenv('LEGACY_DEBUG_STORE')
+    if (debugStore) {
+        signingConfigs.debug {
+            storeFile file(debugStore)
+            storeType 'JKS'
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
