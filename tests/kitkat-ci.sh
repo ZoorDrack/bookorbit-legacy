@@ -42,7 +42,25 @@ for count in {1..100}; do
   sleep 2
 done
 adb shell getprop ro.build.version.release
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+# First install a disposable lower-version package with the pinned identity.
+# Only an in-place update is allowed after this point.
+if [[ -n "${LEGACY_DEBUG_STORE:-}" ]]; then
+  tools="$ANDROID_HOME/build-tools/35.0.0"
+  cat > "$fixture/AndroidManifest.xml" <<'MANIFEST'
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.bookorbitlegacy" android:versionCode="1">
+    <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="34" />
+    <application android:hasCode="false" android:debuggable="true" />
+</manifest>
+MANIFEST
+  "$tools/aapt" package -f -M "$fixture/AndroidManifest.xml" -I "$ANDROID_HOME/platforms/android-35/android.jar" -F "$fixture/base.apk"
+  "$tools/apksigner" sign --ks "$LEGACY_DEBUG_STORE" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android "$fixture/base.apk"
+  adb install "$fixture/base.apk" | tee "$fixture/install"
+  grep -q Success "$fixture/install"
+fi
+adb install -r app/build/outputs/apk/debug/app-debug.apk | tee "$fixture/update"
+grep -q Success "$fixture/update"
+if [[ -n "${LEGACY_DEBUG_STORE:-}" ]]; then echo PINNED_UPDATE_OK; fi
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell input keyevent 82
 timeout 140 adb shell am instrument -w org.bookorbitlegacy.test/org.bookorbitlegacy.KitKatProbe | tee "$fixture/report"
