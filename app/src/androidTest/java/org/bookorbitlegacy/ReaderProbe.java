@@ -70,7 +70,78 @@ final class ReaderProbe {
         return y >= 0 && y < pane.scroll.getHeight();
     }
 
-    void check(File sample) throws Exception {
+    private static void layout(ReaderPane target, int width, int height) {
+        target.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        target.layout(0,0,width,height);
+    }
+
+    private static int firstLine(ReaderPane target) {
+        int y = Math.max(0, target.scroll.getScrollY() - target.text.getTotalPaddingTop());
+        android.text.Layout layout = target.text.getLayout();
+        return layout.getLineStart(layout.getLineForVertical(y));
+    }
+
+    /** Exercise real KitKat View measurement in both orientations without changing device density. */
+    private void checkLayout(int w, int h, int font, boolean night) {
+        float density = activity.getResources().getDisplayMetrics().density;
+        int width = Math.round(w * density), height = Math.round(h * density);
+        ReaderPane target = new ReaderPane(activity, "Название книги с очень длинным заголовком",
+                night, font, true, "Без скачивания", new ReaderPane.Actions() {
+                    public void leave() {}
+                    public void contents() {}
+                    public void appearance() {}
+                    public void sync() {}
+                    public void move(int direction) {}
+                    public void scrolled(ScrollView source) {}
+                    public void undo() {}
+                });
+        target.text.setText(pane.text.getText().subSequence(0, 1800));
+        target.update(fixture, 100, "Без скачивания", true, true);
+        layout(target,width,height);
+        target.scroll.scrollTo(0, Math.round(120 * density));
+        int before = firstLine(target), viewport = target.scroll.getHeight();
+        target.panels(true);
+        layout(target,width,height);
+        if (viewport != target.scroll.getHeight() || firstLine(target) != before)
+            throw new AssertionError("Opening controls moved the text");
+        for (String label : new String[]{"К списку книг", "Оглавление", "Оформление", "К предыдущему фрагменту",
+                "Вернуться к прежнему месту", "Синхронизация", "К следующему фрагменту"}) {
+            View button = find(target, label);
+            android.graphics.Rect area = new android.graphics.Rect(0,0,button.getWidth(),button.getHeight());
+            target.offsetDescendantRectToMyCoords(button, area);
+            int min = Math.round(48 * density);
+            if (area.width() < min || area.height() < min || area.left < 0 || area.top < 0
+                    || area.right > width || area.bottom > height)
+                throw new AssertionError(label + " outside touch bounds " + area);
+            if (button instanceof Button) {
+                Button b = (Button)button;
+                if (b.getLayout().getHeight() > b.getHeight() || b.getLayout().getLineWidth(0) > b.getWidth())
+                    throw new AssertionError("Label clipped: " + label);
+            }
+        }
+        target.panels(false);
+        layout(target,width,height);
+        if (firstLine(target) != before) throw new AssertionError("Closing controls moved the text");
+    }
+
+    private Fb2 fixture;
+
+    private void checkMatrix() {
+        for (int[] size : new int[][]{{320,480},{480,320},{600,960},{960,600}}) {
+            for (int font : new int[]{14,22,40}) {
+                for (boolean night : new boolean[]{false,true}) {
+                    await("layout " + size[0] + "x" + size[1] + " font " + font + " night " + night, () -> {
+                        checkLayout(size[0], size[1], font, night);
+                        return true;
+                    });
+                }
+            }
+        }
+    }
+
+    void check(File sample, Fb2 demoBook) throws Exception {
+        fixture = demoBook;
         Context app = test.getTargetContext();
         File dir = new File(app.getFilesDir(), "demo");
         if (!dir.mkdirs() && !dir.isDirectory()) throw new AssertionError("Test directory");
@@ -101,6 +172,7 @@ final class ReaderProbe {
             return !pane.isOpen() && pane.scroll.getScrollY() > 0 && visible(start);
         });
         test.waitForIdleSync();
+        checkMatrix();
         await("center tap", () -> {
             y = pane.scroll.getScrollY();
             height = pane.scroll.getHeight();

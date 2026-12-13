@@ -52,7 +52,7 @@ public final class KitKatProbe extends Instrumentation {
         }
     }
 
-    private void checkProgress() throws Exception {
+    private Fb2 checkProgress() throws Exception {
         Api demo = new Api("http://10.0.2.2:18097");
         demo.login("demo", "demo");
         java.io.File file = new java.io.File(getTargetContext().getCacheDir(), "probe.fb2");
@@ -70,6 +70,7 @@ public final class KitKatProbe extends Instrumentation {
         } catch (java.io.IOException expected) {
             if (!expected.getMessage().contains("впереди")) throw expected;
         }
+        return book;
     }
 
     @Override public void onStart() {
@@ -90,9 +91,9 @@ public final class KitKatProbe extends Instrumentation {
             } catch (SSLException expected) {
                 if (!LegacyTrust.describe(expected).startsWith("TLS-CERT")) throw expected;
             }
-            checkProgress();
-            new ReaderProbe(this).check(new java.io.File(getTargetContext().getCacheDir(), "probe.fb2"));
-            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK KITKAT_READER_OK " + cipher + " SNI verified, untrusted CA rejected");
+            Fb2 fixture = checkProgress();
+            new ReaderProbe(this).check(new java.io.File(getTargetContext().getCacheDir(), "probe.fb2"), fixture);
+            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK KITKAT_READER_OK LAYOUTS_24_OK " + cipher + " SNI verified, untrusted CA rejected");
             finish(-1, report);
         } catch (Throwable ex) {
             report.putString("failure", android.util.Log.getStackTraceString(ex));
