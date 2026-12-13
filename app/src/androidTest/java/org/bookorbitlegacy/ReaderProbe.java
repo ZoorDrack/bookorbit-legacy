@@ -291,6 +291,8 @@ final class ReaderProbe {
                 && pane.text.length()>0 && fixture.text.startsWith(pane.text.getText().toString(),start));
         test.waitForIdleSync();
         checkResize(prefs, start);
+        // Keep the real offline reader in the foreground past BookOrbit's minimum.
+        SystemClock.sleep(11000);
         checkLogin(prefs);
         test.runOnMainSync(() -> activity.finish());
     }
@@ -365,6 +367,10 @@ final class ReaderProbe {
             return button((ViewGroup)((ScrollView)page()).getChildAt(0),"Подключиться к BookOrbit").performClick();
         });
         test.waitForIdleSync();
+        Context app = test.getTargetContext();
+        SessionQueue offline = new SessionQueue(app, "demo", null);
+        if (offline.count() == 0 || new SessionQueue(app, "other", null).count() != 0)
+            throw new AssertionError("Session missing or leaked across profiles");
         final int[] full = new int[1];
         final EditText[] password = new EditText[1];
         await("login fields", () -> {
@@ -388,6 +394,7 @@ final class ReaderProbe {
         dialogButton("Продолжить");
         await("login returned full height", () -> page() instanceof LinearLayout && visibleHeight() >= full[0]-2
                 && !(activity.getCurrentFocus() instanceof EditText));
+        if (offline.count() == 0) throw new AssertionError("Login flushed another profile");
         selectFirst("select library");
         await("open demo book", () -> {
             if (!(page() instanceof LinearLayout)) return false;

@@ -14,7 +14,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         url = f'http://127.0.0.1:{server.server_port}/api/v1/{path}'
         req = Request(url, json.dumps(data).encode() if data else None, headers, method=method)
         with opener.open(req, timeout=3) as response:
-            return json.load(response)
+            return None if response.status == 204 else json.load(response)
 
     login = call('POST', 'auth/login', dict(username='demo', password='demo'))
     headers['Authorization'] = 'Bearer ' + login['accessToken']
@@ -29,5 +29,12 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
     assert move(8, 50)['status'] == 'saved'
     assert move(6, 33)['status'] == 'superseded'
     assert call('GET', 'books/files/42/progress')['cfi'] == 'epubcfi(/6/8!/4/2/4/1:0)'
+    for duration in (60, 60, 125, 80):
+        call('POST', 'books/files/42/sessions', dict(sessionId='141ddbdc-ae69-4c69-8dcb-968bf45237c1',
+             startedAt='2026-01-03T00:00:00.000Z', endedAt='2026-01-03T00:03:00.000Z',
+             sessionType='read', source='android', durationSeconds=duration))
+    assert list(server.demo.sessions.values()) == [125]
+    assert call('GET', 'books/files/42/progress')['cfi'] == 'epubcfi(/6/8!/4/2/4/1:0)'
+    print('Demo sessions OK')
     server.shutdown()
     print('Demo conflict OK')

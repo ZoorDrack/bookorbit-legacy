@@ -14,7 +14,8 @@ import java.util.*;
 final class Api {
     static final int BOOK_LIMIT = 16 * 1024 * 1024;
     final String base;
-    private String token;
+    private volatile String token;
+    private final Object refreshLock = new Object();
     private KitKatTls kitKatTls;
     private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER);
     int userId;
@@ -68,6 +69,14 @@ final class Api {
     JSONObject sendPosition(ProgressSync plan) throws Exception {
         // Never replay a write after a refresh, redirect or ambiguous network failure.
         return object(call("PUT", "reading-progress", plan.body(), true, false));
+    }
+
+    void sendSession(ReadingSession.Snapshot s) throws Exception {
+        JSONObject body = new JSONObject().put("sessionId", s.id)
+                .put("startedAt", ReadingSession.Snapshot.utc(s.start))
+                .put("endedAt", ReadingSession.Snapshot.utc(s.end))
+                .put("durationSeconds", s.seconds).put("sessionType", "read").put("source", "android");
+        call("POST", "books/files/" + s.fileId + "/sessions", body, true, true);
     }
 
     void verifyCached(int fileId, File cached) throws Exception {
@@ -148,12 +157,16 @@ final class Api {
         if (path.endsWith("/progress") && !"GET".equals(method)) {
             throw new IOException("Запись прогресса отключена");
         }
+        String originalToken = token;
         try {
             return request(method, path, body, auth, reader);
         } catch (HttpError e) {
             if (e.code == 401 && auth && retry) {
                 try {
-                    token = object(request("POST", "auth/refresh", new JSONObject(), false, JSON)).getString("accessToken");
+                    synchronized (refreshLock) {
+                        if (Objects.equals(originalToken, token))
+                            token = object(request("POST", "auth/refresh", new JSONObject(), false, JSON)).getString("accessToken");
+                    }
                 } catch (Exception ex) {
                     if (ex.getCause() instanceof javax.net.ssl.SSLException) throw ex;
                     throw new IOException("Сессия истекла. Войди снова (меню подключения).", ex);
@@ -167,7 +180,7 @@ final class Api {
     private static final int JSON_LIMIT = 2 * 1024 * 1024;
     private static final Body<byte[]> JSON = (in, length) -> read(in, JSON_LIMIT);
 
-    private void configure(HttpURLConnection c) throws Exception {
+    private synchronized void configure(HttpURLConnection c) throws Exception {
         if (c instanceof HttpsURLConnection && Build.VERSION.SDK_INT < 20) {
             if (kitKatTls == null) kitKatTls = KitKatTls.create(c.getURL().getHost(), LegacyTrust.create());
             ((HttpsURLConnection)c).setSSLSocketFactory(kitKatTls);
@@ -225,6 +238,7 @@ final class Api {
             int code = c.getResponseCode();
             cookies.put(uri, c.getHeaderFields());
             if (code < 200 || code >= 300) throw new HttpError(code, method, path);
+            if (path.endsWith("/sessions") && code != 204) throw new HttpError(code, method, path);
             boolean book = path.endsWith("/download") || path.endsWith("/serve");
             if (book && code != 200) throw new HttpError(code, method, path);
             int length = c.getContentLength();

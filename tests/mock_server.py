@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Disposable development server, not a BookOrbit implementation. Local test data only."""
 import argparse
+from uuid import UUID
 from datetime import datetime, timezone, timedelta
 from threading import Lock
 import json
@@ -20,6 +21,18 @@ class DemoProgress:
         self.stamp = '2025-01-01T00:00:00.000Z'
         self.percent = PROGRESS['percentage']
         self.cfi = PROGRESS['cfi']
+        self.sessions = {}
+
+    def record(self, body):
+        if set(body) != {'sessionId', 'startedAt', 'endedAt', 'durationSeconds', 'sessionType', 'source'}:
+            raise ValueError()
+        key = str(UUID(body['sessionId']))
+        start, end = [datetime.fromisoformat(body[k].replace('Z', '+00:00')) for k in ('startedAt', 'endedAt')]
+        seconds = body['durationSeconds']
+        if (body['source'] != 'android' or body['sessionType'] != 'read' or type(seconds) is not int
+                or not 10 <= seconds <= (end-start).total_seconds()):
+            raise ValueError()
+        self.sessions[key] = max(seconds, self.sessions.get(key, 0))
 
     def entry(self):
         return dict(fileId=42, percentage=self.percent, updatedAt=self.stamp,
@@ -86,6 +99,15 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(BOOK)
             return
         demo = getattr(self.server, 'demo', None)
+        if demo and path == 'books/files/42/sessions' and self.command == 'POST':
+            with demo.lock:
+                try:
+                    demo.record(body)
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    return self.respond({'message': 'Invalid session'}, 400)
+            self.send_response(204)
+            self.end_headers()
+            return
         if demo and path == 'reading-progress?fileId=42' and self.command == 'GET':
             with demo.lock:
                 return self.respond(dict(items=[demo.entry()]))

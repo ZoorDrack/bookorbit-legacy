@@ -50,17 +50,79 @@ public final class MainActivity extends Activity {
     private boolean restoring;
     private int renderId;
     private ProgressDialog loading;
+    private final Handler timer = new Handler(Looper.getMainLooper());
+    private SessionQueue sessions;
+    private ReadingSession reading;
+    private boolean resumed;
+    private final Runnable checkpoint = new Runnable() {
+        @Override public void run() {
+            if (!resumed) return;
+            if (reading != null) reading.checkpoint(SystemClock.elapsedRealtime());
+            if (sessions != null) sessions.flush();
+            timer.postDelayed(this, 60_000L);
+        }
+    };
 
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("legacy", MODE_PRIVATE);
         scope = prefs.getString("scope", "");
+        bindSessions();
         home();
+    }
+
+    private boolean tracking() {
+        return !scope.isEmpty() && prefs.getBoolean(scope + "_readingTime", true);
+    }
+
+    private void bindSessions() {
+        if (sessions != null) sessions.stop();
+        sessions = tracking() ? new SessionQueue(getApplicationContext(), scope, api == null ? null : api::sendSession) : null;
+        if (sessions != null) sessions.flush();
+    }
+
+    private void startReading() {
+        if (sessions == null || current == null) return;
+        reading = new ReadingSession(current.fileId, sessions);
+        updateClock(hasWindowFocus());
+    }
+
+    private void updateClock(boolean focused) {
+        if (reading == null) return;
+        long now = SystemClock.elapsedRealtime();
+        KeyguardManager guard = (KeyguardManager)getSystemService(KEYGUARD_SERVICE);
+        if (resumed && focused && !closing && !guard.isKeyguardLocked())
+            reading.resume(now, System.currentTimeMillis());
+        else reading.pause(now);
+    }
+
+    private void finishReading() {
+        if (reading == null) return;
+        reading.pause(SystemClock.elapsedRealtime());
+        reading = null;
+        sessions.flush();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        updateClock(hasWindowFocus());
+        timer.post(checkpoint);
+    }
+
+    @Override public void onUserInteraction() {
+        super.onUserInteraction();
+        if (reading != null && resumed && hasWindowFocus())
+            reading.activity(SystemClock.elapsedRealtime(), System.currentTimeMillis());
     }
 
     @Override
     protected void onPause() {
+        resumed = false;
+        timer.removeCallbacks(checkpoint);
+        updateClock(false);
+        if (sessions != null) sessions.flush();
         saveLocal();
         super.onPause();
     }
@@ -72,6 +134,8 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        timer.removeCallbacks(checkpoint);
+        finishReading();
         if (sender != null) sender.stop();
         destroyed = true;
         if (loading != null) loading.dismiss();
@@ -228,14 +292,15 @@ public final class MainActivity extends Activity {
         text = null;
         pane = null;
         reset("home");
-        heading("BookOrbit Legacy 0.0.9");
+        heading("BookOrbit Legacy 0.0.10");
         info(api == null ? "Сервер не подключён. Скачанные книги доступны без сети." : "Подключено: " + api.base);
         addButton(api == null ? "Подключиться к BookOrbit" : "Библиотеки", () -> {
             if (api == null) loginScreen(); else libraries();
         });
         addButton("Скачанные книги", this::offline);
         if (api != null) addButton("Другое подключение", this::loginScreen);
-        info("FB2 · Место чтения сохраняется на планшете. Обмен с сервером — в меню «Синхронизация».");
+        info("FB2 · Обмен позициями — в меню «Синхронизация». Там же можно отключить учёт времени чтения в BookOrbit.");
+        if (sessions != null) info("Статистика чтения · " + sessions.status());
     }
 
     private EditText field(String hint, String value, boolean password) {
@@ -282,6 +347,7 @@ public final class MainActivity extends Activity {
                 hideKeyboard();
                 api = a;
                 scope = scopeKey(a.base, a.userId);
+                bindSessions();
                 prefs.edit().putString("scope", scope).putString("server", a.base).putString("username", u).apply();
                 password.setText("");
                 libraries();
@@ -574,6 +640,7 @@ public final class MainActivity extends Activity {
             autoStatus = "Открыто из скачанных. Возобнови автоотправку вручную для этой книги.";
         }
         reader();
+        startReading();
         if (autoStatus != null) message(autoStatus);
     }
 
@@ -590,6 +657,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        updateClock(focused);
         if (focused && !"login".equals(screen)) {
             hideKeyboard();
             if (pane != null) fullscreen();
@@ -705,6 +773,7 @@ public final class MainActivity extends Activity {
 
     private void closeBook() {
         if (closing) return;
+        finishReading();
         saveLocal();
         if (sender != null && sender.flush()) {
             closing = busy = true;
@@ -1003,9 +1072,29 @@ public final class MainActivity extends Activity {
                     autoStatus == null ? "Только вперёд. При выходе — сразу." : autoStatus);
             form.addView(detail);
         }
+        CheckBox stats = new CheckBox(themed);
+        stats.setMinHeight(dp(48));
+        stats.setText("Учитывать время в BookOrbit");
+        stats.setChecked(tracking());
+        form.addView(stats);
+        TextView summaryTime = new TextView(themed);
+        summaryTime.setText(sessions == null ? "Учёт и отправка сеансов выключены." :
+                "Сеанс: " + reading.seconds(SystemClock.elapsedRealtime()) + " с · " + sessions.status()
+                + "\nОт 10 с. Пауза через 5 минут без действий. Позиция не отправляется со статистикой.");
+        form.addView(summaryTime);
         ScrollView container = new ScrollView(themed);
         container.addView(form);
         AlertDialog dialog = builder.setView(container).create();
+        stats.setOnClickListener(v -> {
+            if (reading != null) reading.pause(SystemClock.elapsedRealtime());
+            reading = null;
+            prefs.edit().putBoolean(scope + "_readingTime", stats.isChecked()).apply();
+            bindSessions();
+            startReading();
+            dialog.dismiss();
+            message(stats.isChecked() ? "Учёт времени включён." :
+                    "Учёт и отправка приостановлены. Очередь останется до повторного включения.");
+        });
         automatic.setOnClickListener(v -> {
             if (!automatic.isChecked()) {
                 if (sender != null) sender.stop();

@@ -71,7 +71,36 @@ public final class KitKatProbe extends Instrumentation {
             if (!expected.getMessage().contains("впереди")) throw expected;
         }
         checkAutomatic(demo,book,file,offset);
+        checkSessions(demo);
         return book;
+    }
+
+    private void checkSessions(Api demo) throws Exception {
+        String scope = "test-stats";
+        SessionQueue offline = new SessionQueue(getTargetContext(), scope, null);
+        ReadingSession session = new ReadingSession(42, offline);
+        session.resume(0, System.currentTimeMillis() - 150000);
+        session.checkpoint(60000);
+        session.pause(90000);
+        offline.flush();
+        if (offline.count() != 1) throw new AssertionError("Offline checkpoint duplication");
+        String before = demo.progress(42).getString("cfi");
+        java.util.concurrent.atomic.AtomicIntegerArray sent = new java.util.concurrent.atomic.AtomicIntegerArray(2);
+        SessionQueue online = new SessionQueue(getTargetContext(), scope, snapshot -> {
+            demo.sendSession(snapshot);
+            if (sent.get(0) == 0) {
+                sent.set(0, snapshot.seconds);
+                // Simulate closing the book after a POST but before its acknowledgement.
+                offline.save(new ReadingSession.Snapshot(snapshot.id,42,snapshot.start,snapshot.end+30000,120));
+            } else sent.set(1, snapshot.seconds);
+        });
+        online.flush();
+        for (int i=0; i<100 && sent.get(0)==0; i++) android.os.SystemClock.sleep(50);
+        online.flush();
+        for (int i=0; i<100 && online.count()!=0; i++) android.os.SystemClock.sleep(50);
+        if (sent.get(0) != 90 || sent.get(1) != 120) throw new AssertionError("Lost newer snapshot");
+        if (online.count()!=0 || !before.equals(demo.progress(42).getString("cfi")))
+            throw new AssertionError("Session upload failed or changed position: " + online.status());
     }
 
     private void checkAutomatic(Api demo, Fb2 book, java.io.File file, int start) throws Exception {
@@ -120,7 +149,7 @@ public final class KitKatProbe extends Instrumentation {
             }
             Fb2 fixture = checkProgress();
             new ReaderProbe(this).check(new java.io.File(getTargetContext().getCacheDir(), "probe.fb2"), fixture);
-            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK KITKAT_READER_OK LAYOUTS_24_OK PAGES_100_OK AUTO_5S_OK IME_RESIZE_OK STYLE_OK " + cipher + " SNI verified, untrusted CA rejected");
+            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK SESSIONS_OK KITKAT_READER_OK LAYOUTS_24_OK PAGES_100_OK AUTO_5S_OK IME_RESIZE_OK STYLE_OK " + cipher + " SNI verified, untrusted CA rejected");
             finish(-1, report);
         } catch (Throwable ex) {
             report.putString("failure", android.util.Log.getStackTraceString(ex));
