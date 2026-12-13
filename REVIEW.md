@@ -17,8 +17,8 @@
 
 | Запрос | Что использует Legacy |
 | --- | --- |
-| POST [auth/login](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/auth/auth.controller.ts) | username и password, в ответе accessToken и user.id |
-| POST [auth/refresh](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/auth/auth.service.ts) | Для запросов с разрешённым повтором при 401 одна попытка с cookie refresh_token, затем повтор с новым Bearer. Для PUT повтор запрещён |
+| POST [auth/login](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/auth/auth.controller.ts) | username, password, clientKind=native и deviceLabel. В ответе accessToken, refreshToken и user.id |
+| POST [auth/refresh](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/auth/auth.service.ts) | Для запросов с разрешённым повтором при 401 одна попытка с refreshToken в теле и ротацией пары токенов. Если сервер выдал только cookie refresh_token, используется прежний механизм. Для PUT повтор запрещён |
 | GET [libraries](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/library/library.controller.ts) | Массив библиотек с id и name |
 | POST libraries/{id}/books | [sort и pagination](https://github.com/deranjer/bookorbit-android/blob/a55eaa13d8ba27cd143dda882836ed35a4dc923f/app/src/main/java/com/bookorbit/core/model/Query.kt), нумерация с 0, размер 50. Ответ items и total |
 | GET [books/{bookId}](https://github.com/bookorbit/bookorbit/blob/9c308a1875764c90278e7f0cf94ccf2ebe1b2000/server/src/modules/book/book.controller.ts) | Название, авторы, files. Предпочтение FB2 с role primary |
@@ -203,3 +203,13 @@ ShelfView использует GridView на API 19. Количество кол
 На эмуляторе Android 4.4.2 проверены геометрия пяти ползунков текста и регулятора яркости в двух палитрах в начале, середине и конце шкалы, сохранение меню при листании, запуск анимации, настройка удержания экрана, автоотправка по умолчанию и явный отказ. [Снимок панелей](docs/menu-017.jpg).
 
 Сертификат подписанного APK совпал с закреплённым в двух запусках, начиная со [сборки № 29](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49100943374). На эмулятор сначала установлен минимальный тестовый пакет с тем же идентификатором, меньшим versionCode и тем же ключом. Установка реального APK через adb install -r прошла без удаления. Этот тест не проверяет миграцию данных из 0.0.16 со старой подписью. Физический планшет и личный сервер в тестах не участвовали.
+
+## 0.0.18 · Вход, позиции и вёрстка
+
+[Сборка № 34](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49103412952) для f45b22c прошла компиляцию с API 19, JVM-тесты, Android Lint, проверку сертификата и установку поверх тестового пакета с тем же ключом. SHA-256 файла APK — 5e7d4e74477e8e41c2cf9637ddaa4e9f7fbd817b3ea269a41521700aad0f1157.
+
+В [BookOrbit v3.12.0](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/auth/auth.service.ts) способ продления зависит от [типа клиента](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/auth/dto/auth-client.dto.ts). На эмуляторе API 19 тестовый сервер с параметром --expire-login отклоняет первый токен доступа. Читалка запрашивает новую пару и продолжает работу. Отдельный JVM-тест проверяет два последовательных продления для каталога и синхронизации, а затем HTTP 503. Повтор PUT позиции по-прежнему запрещён.
+
+Индексируется порядок элементов преобразованного FB2 и текстовые участки между ними. Сжатые группы пробелов учитываются при пересчёте границ UTF-16. Неподдерживаемые пути, несовпадение ID, несуществующие смещения и перевёрнутые диапазоны блокируют запись. Тесты охватывают вложенные начертания, текст после изображения и ссылки, диапазоны и обратное преобразование. Строки проблемного CFI из реального файла нет, воспроизведение на исходной книге не подтверждено.
+
+На эмуляторе проверены двухстрочный заголовок, переходы через границу главы в обоих направлениях, положение дефиса в конце строки и обратное преобразование позиций. Физический планшет и личный сервер в тестах не участвовали.
