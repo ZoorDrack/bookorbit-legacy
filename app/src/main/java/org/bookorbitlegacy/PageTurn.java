@@ -33,6 +33,9 @@ final class PageTurn extends FrameLayout {
         shadowWidth=14*getResources().getDisplayMetrics().density;
         shadow.setShader(new LinearGradient(0,0,shadowWidth,0,0x50000000,0x00000000,Shader.TileMode.CLAMP));
         other=new TextView(context);
+        // KitKat checks LayoutParams when replacing text after the first measure,
+        // even on this offscreen view which never gets a parent.
+        other.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT));
         style.applyText(other);
         other.setIncludeFontPadding(false);
     }
