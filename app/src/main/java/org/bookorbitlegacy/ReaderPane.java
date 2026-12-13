@@ -19,6 +19,7 @@ final class ReaderPane extends FrameLayout {
         void move(int direction);
         void scrolled(ScrollView source);
         void undo();
+        void light(int value, boolean save);
     }
 
     private static final int CREAM = 0xfffcf6e8;
@@ -29,15 +30,19 @@ final class ReaderPane extends FrameLayout {
     private final View previous, next, backtrack, progress;
     private final Actions actions;
     private boolean open, paged, mirror;
+    private final ReaderStyle style;
+    private final TextView lightLevel;
     final ScrollView scroll;
     final TextView text;
 
-    ReaderPane(Context context, String name, boolean night, int font, boolean showStatus,
+    ReaderPane(Context context, String name, ReaderStyle style,
                String mode, Actions actions) {
         super(context);
         this.actions = actions;
+        this.style = style;
+        boolean night = style.theme == ReaderStyle.NIGHT;
         bar = night ? 0xff242828 : 0xff203c38;
-        setBackgroundColor(night ? 0xff171717 : 0xfff6f2e8);
+        setBackgroundColor(style.paper());
         LinearLayout paper = column();
         addView(paper, new LayoutParams(-1, -1));
         scroll = new ReadingScroll(context);
@@ -45,21 +50,17 @@ final class ReaderPane extends FrameLayout {
         scroll.setOnClickListener(v -> toggle());
         scroll.setContentDescription("Меню чтения");
         text = new TextView(context);
-        text.setTextColor(night ? 0xffd8d8d8 : 0xff251f19);
-        text.setTextSize(font);
-        text.setTypeface(Typeface.SERIF);
-        text.setLineSpacing(dp(5), 1.08F);
-        text.setPadding(dp(18), dp(12), dp(18), dp(12));
+        style.applyText(text);
         scroll.addView(text, new ScrollView.LayoutParams(-1, -2));
         paper.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout footer = row();
-        footer.setPadding(dp(18), 0, dp(18), dp(6));
+        footer.setPadding(dp(style.margin), 0, dp(style.margin), dp(6));
         int muted = night ? 0xffbdb8ae : 0xff635e54;
         chapter = line(12, muted);
         percent = line(12, muted);
         footer.addView(chapter, fill());
         footer.addView(percent);
-        footer.setVisibility(showStatus ? VISIBLE : GONE);
+        footer.setVisibility(style.status ? VISIBLE : GONE);
         paper.addView(footer, new LinearLayout.LayoutParams(-1, -2));
 
         top = row();
@@ -109,6 +110,11 @@ final class ReaderPane extends FrameLayout {
         nav.addView(next, square());
         bottom.addView(nav);
         addView(bottom, new LayoutParams(-1, -2, Gravity.BOTTOM));
+        lightLevel = line(16, CREAM);
+        lightLevel.setBackgroundColor(bar);
+        lightLevel.setPadding(dp(16),dp(10),dp(16),dp(10));
+        lightLevel.setVisibility(GONE);
+        addView(lightLevel, new LayoutParams(-2,-2,Gravity.CENTER));
         panels(false);
     }
 
@@ -249,7 +255,8 @@ final class ReaderPane extends FrameLayout {
     /** Only an extra drag starting at the edge can cross a text window. */
     private final class ReadingScroll extends ScrollView {
         private float downX, downY;
-        private boolean tap, single, atStart, atEnd;
+        private boolean tap, single, atStart, atEnd, edgeCandidate, dimming;
+        private int lightStart, level;
         private final int slop;
 
         ReadingScroll(Context context) {
@@ -266,6 +273,7 @@ final class ReaderPane extends FrameLayout {
             int action = event.getActionMasked();
             float x = event.getX(), y = event.getY();
             if (action == MotionEvent.ACTION_DOWN) {
+                edgeCandidate = style.edge && !open && x < dp(24);
                 downX = x;
                 downY = y;
                 single = tap = true;
@@ -275,6 +283,32 @@ final class ReaderPane extends FrameLayout {
                 single = tap = false;
             }
             if (Math.abs(x-downX) > slop || Math.abs(y-downY) > slop) tap = false;
+            if (edgeCandidate && single && !tap && !dimming && action == MotionEvent.ACTION_MOVE) {
+                edgeCandidate = false;
+                if (Math.abs(y-downY) > 1.5f * Math.abs(x-downX)) {
+                    dimming = true;
+                    lightStart = style.brightness < 0 ? ReaderStyle.systemLight(getContext()) : style.brightness;
+                    if (!paged) {
+                        MotionEvent cancel = MotionEvent.obtain(event);
+                        cancel.setAction(MotionEvent.ACTION_CANCEL);
+                        super.dispatchTouchEvent(cancel);
+                        cancel.recycle();
+                    }
+                }
+            }
+            if (dimming) {
+                if (!single || action == MotionEvent.ACTION_UP) {
+                    dimming = false;
+                    lightLevel.setVisibility(GONE);
+                    actions.light(single ? level : style.brightness, single);
+                } else {
+                    level = ReaderStyle.limitLight(lightStart + Math.round((downY-y)*120f/Math.max(1,getHeight())));
+                    actions.light(level, false);
+                    lightLevel.setText("Яркость  " + level + "%");
+                    lightLevel.setVisibility(VISIBLE);
+                }
+                return true;
+            }
             if (paged) {
                 if (action == MotionEvent.ACTION_UP && single) {
                     boolean click = tap && event.getEventTime() - event.getDownTime() < ViewConfiguration.getLongPressTimeout();

@@ -5,6 +5,8 @@ import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.os.SystemClock;
 import android.view.*;
+import android.view.inputmethod.InputMethodManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.*;
 import java.io.File;
 import java.util.concurrent.atomic.AtomicReference;
@@ -86,9 +88,13 @@ final class ReaderProbe {
     private void checkLayout(int w, int h, int font, boolean night) {
         float density = activity.getResources().getDisplayMetrics().density;
         int width = Math.round(w * density), height = Math.round(h * density);
+        ReaderStyle style = new ReaderStyle();
+        style.font = font;
+        style.theme = night ? ReaderStyle.NIGHT : ReaderStyle.PAPER;
         ReaderPane target = new ReaderPane(activity, "Название книги с очень длинным заголовком",
-                night, font, true, "Без скачивания", new ReaderPane.Actions() {
+                style, "Без скачивания", new ReaderPane.Actions() {
                     public void leave() {}
+                    public void light(int value, boolean save) {}
                     public void contents() {}
                     public void appearance() {}
                     public void sync() {}
@@ -264,13 +270,14 @@ final class ReaderProbe {
             while (sample.length() < 50000) sample.append("Текст страницы 😀. Короткая строка. Длинная строка для проверки переноса.\n");
             String source = sample.toString();
             float density = activity.getResources().getDisplayMetrics().density;
-            PageFlow flow = new PageFlow(source, 1, pane.text, (int)(320*density), (int)(400*density));
+            PageFlow flow = new PageFlow(source, 1, pane.text, (int)(320*density), (int)(400*density),
+                    Math.round(20*density));
             int[] starts = new int[101];
             for (int i=0; i<100; i++) {
                 starts[i] = flow.start();
                 int end = flow.end();
                 if (end <= flow.start() || Fb2Positions.isLowSurrogate(source.charAt(flow.start()))
-                        || !source.startsWith(flow.displayed(), flow.start()) || !flow.turn(1) || flow.start() != end)
+                        || !source.startsWith(flow.displayed().toString(), flow.start()) || !flow.turn(1) || flow.start() != end)
                     throw new AssertionError("Gap or broken character on page " + i);
             }
             for (int i=99; i>=0; i--)
@@ -282,6 +289,155 @@ final class ReaderProbe {
         test.runOnMainSync(() -> activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
         await("portrait page", () -> pane.getWidth() < pane.getHeight() && prefs.getInt(POSITION,-1)==start
                 && pane.text.length()>0 && fixture.text.startsWith(pane.text.getText().toString(),start));
+        test.waitForIdleSync();
+        checkResize(prefs, start);
+        checkLogin(prefs);
         test.runOnMainSync(() -> activity.finish());
+    }
+
+    private void checkResize(SharedPreferences prefs, int start) {
+        int[] previous = new int[2];
+        await("shrink page", () -> {
+            previous[0] = pane.getHeight();
+            previous[1] = pane.text.length();
+            ViewGroup.LayoutParams lp = pane.getLayoutParams();
+            lp.height = previous[0] * 2 / 3;
+            pane.setLayoutParams(lp);
+            return true;
+        });
+        await("small viewport", () -> pane.getHeight()<previous[0] && pane.text.length()<previous[1]
+                && prefs.getInt(POSITION,-1)==start);
+        test.runOnMainSync(() -> {
+            ViewGroup.LayoutParams lp = pane.getLayoutParams();
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            pane.setLayoutParams(lp);
+        });
+        await("restore viewport", () -> pane.getHeight()==previous[0] && pane.text.length()==previous[1]
+                && prefs.getInt(POSITION,-1)==start && pane.scroll.getScrollY()==0);
+    }
+
+    private Button button(ViewGroup group, String title) {
+        for (int i=0; i<group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof Button && title.contentEquals(((Button)child).getText())) return (Button)child;
+        }
+        throw new AssertionError(title);
+    }
+
+    private void dialogButton(String title) {
+        long end = SystemClock.uptimeMillis()+6000;
+        while (SystemClock.uptimeMillis() < end) {
+            AccessibilityNodeInfo window = test.getUiAutomation().getRootInActiveWindow();
+            if (window != null) {
+                for (AccessibilityNodeInfo node : window.findAccessibilityNodeInfosByText(title)) {
+                    if (title.equalsIgnoreCase(String.valueOf(node.getText())) && node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                        return;
+                }
+            }
+            SystemClock.sleep(120);
+        }
+        throw new AssertionError("Missing dialog action: " + title);
+    }
+
+    private int visibleHeight() {
+        android.graphics.Rect bounds = new android.graphics.Rect();
+        activity.getWindow().getDecorView().getWindowVisibleDisplayFrame(bounds);
+        return bounds.height();
+    }
+
+    private void selectFirst(String stage) {
+        await(stage, () -> {
+            if (!(page() instanceof LinearLayout)) return false;
+            ViewGroup group = (ViewGroup)page();
+            View last = group.getChildAt(group.getChildCount()-1);
+            if (!(last instanceof ListView)) return false;
+            ListView list = (ListView)last;
+            return list.getChildCount()>0 && list.performItemClick(list.getChildAt(0),0,0);
+        });
+    }
+
+    private void checkLogin(SharedPreferences prefs) {
+        await("leave reader", () -> {
+            activity.onBackPressed();
+            if (activity.getWindow().getAttributes().screenBrightness != -1f)
+                throw new AssertionError("Window brightness leaked");
+            activity.onBackPressed();
+            return button((ViewGroup)((ScrollView)page()).getChildAt(0),"Подключиться к BookOrbit").performClick();
+        });
+        test.waitForIdleSync();
+        final int[] full = new int[1];
+        final EditText[] password = new EditText[1];
+        await("login fields", () -> {
+            if (!activity.hasWindowFocus() || page().getHeight() == 0) return false;
+            ViewGroup form = (ViewGroup)((ScrollView)page()).getChildAt(0);
+            full[0] = visibleHeight();
+            int number = 0;
+            for (int i=0; i<form.getChildCount(); i++) {
+                if (!(form.getChildAt(i) instanceof EditText)) continue;
+                EditText edit = (EditText)form.getChildAt(i);
+                edit.setText(number++ == 0 ? "http://10.0.2.2:18097" : "demo");
+                password[0] = edit;
+            }
+            return number==3 && password[0].requestFocus();
+        });
+        test.waitForIdleSync();
+        await("show keyboard", () -> ((InputMethodManager)activity.getSystemService(Context.INPUT_METHOD_SERVICE))
+                .showSoftInput(password[0],0));
+        await("keyboard actually visible", () -> full[0]-visibleHeight() > 100);
+        await("login with IME", () -> button((ViewGroup)((ScrollView)page()).getChildAt(0),"Войти").performClick());
+        dialogButton("Продолжить");
+        await("login returned full height", () -> page() instanceof LinearLayout && visibleHeight() >= full[0]-2
+                && !(activity.getCurrentFocus() instanceof EditText));
+        selectFirst("select library");
+        await("open demo book", () -> {
+            if (!(page() instanceof LinearLayout)) return false;
+            ViewGroup group = (ViewGroup)page();
+            if (group.getChildCount()<4 || !(group.getChildAt(3) instanceof ListView)) return false;
+            ListView books = (ListView)group.getChildAt(3);
+            return books.getChildCount()>0 && books.performItemClick(books.getChildAt(0),0,0);
+        });
+        await("reader after login", () -> {
+            if (!(page() instanceof ReaderPane)) return false;
+            pane = (ReaderPane)page();
+            int[] screen = new int[2];
+            pane.getLocationOnScreen(screen);
+            return pane.getHeight() >= full[0]-2 && screen[1]==0 && pane.scroll.getScrollY()==0
+                    && pane.text.length()>0 && !(activity.getCurrentFocus() instanceof EditText);
+        });
+        test.waitForIdleSync();
+        await("open settings", () -> {
+            tap();
+            return find(pane,"Оформление").performClick();
+        });
+        dialogButton("Экран");
+        dialogButton("Ночь");
+        dialogButton("Яркость жестом вдоль левого края");
+        dialogButton("Применить");
+        await("applied reader settings", () -> {
+            if (!(page() instanceof ReaderPane) || page()==pane || !prefs.getBoolean("edge",false)) return false;
+            ReaderPane updated = (ReaderPane)page();
+            if (updated.text.length()==0) return false;
+            if (updated.text.getCurrentTextColor()!=0xffd8d8d8
+                    || !updated.text.getText().toString().equals(pane.text.getText().toString()))
+                throw new AssertionError("Theme or current page");
+            pane = updated;
+            return true;
+        });
+        await("edge brightness", () -> {
+            String before = pane.text.getText().toString();
+            long now = SystemClock.uptimeMillis();
+            for (int i=0; i<3; i++) {
+                MotionEvent e = MotionEvent.obtain(now,now+30*i,i==0 ? MotionEvent.ACTION_DOWN :
+                        i==1 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_UP, 12f, pane.getHeight()*(.65f-i*.2f),0);
+                pane.dispatchTouchEvent(e);
+                e.recycle();
+            }
+            if (activity.getWindow().getAttributes().screenBrightness <= 0
+                    || !before.equals(pane.text.getText().toString())) throw new AssertionError("Unexpected page turn");
+            activity.onBackPressed();
+            if (activity.getWindow().getAttributes().screenBrightness != -1f)
+                throw new AssertionError("Reader brightness was not reset");
+            return true;
+        });
     }
 }

@@ -9,13 +9,18 @@ import android.widget.TextView;
 final class PageFlow {
     private static final int LIMIT = 9000;
     private final String source;
-    private final int width, height;
+    private final int width, height, indent;
     private final TextPaint paint;
     private final float multiplier, extra;
     private final int[] edges = new int[258];
     private int first, current, last;
 
     PageFlow(String source, int anchor, TextView view, int viewportWidth, int viewportHeight) {
+        this(source, anchor, view, viewportWidth, viewportHeight, 0);
+    }
+
+    PageFlow(String source, int anchor, TextView view, int viewportWidth, int viewportHeight, int indent) {
+        this.indent = indent;
         this.source = source;
         width = Math.max(1, viewportWidth - view.getPaddingLeft() - view.getPaddingRight());
         height = Math.max(1, viewportHeight - view.getPaddingTop() - view.getPaddingBottom());
@@ -33,11 +38,11 @@ final class PageFlow {
     int start() { return edges[current]; }
     int end() { return edges[current+1]; }
 
-    String displayed() {
+    CharSequence displayed() {
         int stop = end();
         // A terminal newline already occupies the end of the last measured line.
         if (stop > start() && source.charAt(stop-1) == '\n') stop--;
-        return source.substring(start(), stop);
+        return ReaderStyle.format(source, start(), stop, indent);
     }
 
     boolean turn(int direction) {
@@ -76,7 +81,7 @@ final class PageFlow {
     }
 
     private Layout measure(int from, int to) {
-        return new StaticLayout(source.substring(from, to), paint, width,
+        return new StaticLayout(ReaderStyle.format(source, from, to, indent), paint, width,
                 Layout.Alignment.ALIGN_NORMAL, multiplier, extra, false);
     }
 

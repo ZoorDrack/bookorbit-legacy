@@ -1,0 +1,91 @@
+package org.bookorbitlegacy;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.provider.Settings;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.LeadingMarginSpan;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.TextView;
+
+/** Display preferences never modify the book text or its UTF-16 offsets. */
+final class ReaderStyle {
+    static final int PAPER = 0, DAY = 1, NIGHT = 2;
+    int theme = PAPER, font = 22, spacing = 125, margin = 18, vertical = 12, indent;
+    int brightness = -1;
+    boolean sans, edge, status = true, paged = true, mirror, volume;
+
+    static ReaderStyle read(SharedPreferences prefs) {
+        ReaderStyle s = new ReaderStyle();
+        s.theme = prefs.getInt("theme", prefs.getBoolean("night", false) ? NIGHT : PAPER);
+        s.font = prefs.getInt("font", s.font);
+        s.spacing = prefs.getInt("spacing", s.spacing);
+        s.margin = prefs.getInt("margin", s.margin);
+        s.vertical = prefs.getInt("vertical", s.vertical);
+        s.indent = prefs.getInt("indent", 0);
+        s.brightness = prefs.getInt("brightness", -1);
+        s.sans = prefs.getBoolean("sans", false);
+        s.edge = prefs.getBoolean("edge", false);
+        s.status = prefs.getBoolean("readerStatus", true);
+        s.paged = prefs.getBoolean("pages", true);
+        s.mirror = prefs.getBoolean("mirror", false);
+        s.volume = prefs.getBoolean("volume", false);
+        return s;
+    }
+
+    void save(SharedPreferences prefs) {
+        prefs.edit().putInt("theme", theme).putInt("font", font).putInt("spacing", spacing)
+                .putInt("margin", margin).putInt("vertical", vertical).putInt("indent", indent)
+                .putInt("brightness", brightness).putBoolean("sans", sans).putBoolean("edge", edge)
+                .putBoolean("readerStatus", status).putBoolean("pages", paged)
+                .putBoolean("mirror", mirror).putBoolean("volume", volume).apply();
+    }
+
+    int paper() { return theme == NIGHT ? 0xff171717 : theme == DAY ? 0xffffffff : 0xfff6f2e8; }
+    int ink() { return theme == NIGHT ? 0xffd8d8d8 : theme == DAY ? 0xff171d20 : 0xff251f19; }
+
+    void applyText(TextView view) {
+        float density = view.getResources().getDisplayMetrics().density;
+        int x = Math.round(margin * density), y = Math.round(vertical * density);
+        view.setTextColor(ink());
+        view.setTextSize(font);
+        view.setTypeface(sans ? Typeface.SANS_SERIF : Typeface.SERIF);
+        view.setLineSpacing(0, spacing / 100f);
+        view.setPadding(x, y, x, y);
+    }
+
+    static CharSequence format(String source, int from, int to, int indentPx) {
+        String slice = source.substring(from, to);
+        if (indentPx == 0 || slice.isEmpty()) return slice;
+        int start = 0;
+        if (from != 0 && source.charAt(from-1) != '\n') {
+            start = slice.indexOf('\n') + 1;
+            if (start == 0 || start == slice.length()) return slice;
+        }
+        SpannableString styled = new SpannableString(slice);
+        styled.setSpan(new LeadingMarginSpan.Standard(indentPx, 0), start, slice.length(), Spanned.SPAN_PARAGRAPH);
+        return styled;
+    }
+
+    static int limitLight(int value) { return Math.max(5, Math.min(100, value)); }
+
+    static int systemLight(Context context) {
+        try {
+            int value = Settings.System.getInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
+            return limitLight(Math.round(value * 100f / 255));
+        } catch (SecurityException unavailable) {
+            return 50;
+        }
+    }
+
+    static void light(Window window, int value) {
+        WindowManager.LayoutParams params = window.getAttributes();
+        float light = value < 0 ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : limitLight(value) / 100f;
+        if (params.screenBrightness == light) return;
+        params.screenBrightness = light;
+        window.setAttributes(params);
+    }
+}

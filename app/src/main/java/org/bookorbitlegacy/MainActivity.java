@@ -6,6 +6,7 @@ import android.content.*;
 import android.graphics.Color;
 import android.text.InputType;
 import android.view.*;
+import android.view.inputmethod.InputMethodManager;
 import android.content.res.Configuration;
 import android.widget.*;
 import java.io.*;
@@ -37,7 +38,7 @@ public final class MainActivity extends Activity {
     private ReaderPane pane;
     private String readerOrigin;
     private int returnOffset = -1;
-    private boolean showStatus, paged, mirror, volume;
+    private ReaderStyle style;
     private PageFlow pages;
     private AutoSender sender;
     private boolean closing;
@@ -49,16 +50,12 @@ public final class MainActivity extends Activity {
     private boolean restoring;
     private int renderId;
     private ProgressDialog loading;
-    private int fontSize = 22;
-    private boolean night = false;
 
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("legacy", MODE_PRIVATE);
         scope = prefs.getString("scope", "");
-        fontSize = prefs.getInt("font", 22);
-        night = prefs.getBoolean("night", false);
         home();
     }
 
@@ -91,7 +88,23 @@ public final class MainActivity extends Activity {
         return (int)(n * getResources().getDisplayMetrics().density + 0.5f);
     }
 
+    private void hideKeyboard() {
+        View decor = getWindow().getDecorView();
+        View focused = getCurrentFocus();
+        IBinder token = focused == null ? decor.getWindowToken() : focused.getWindowToken();
+        if (focused instanceof EditText) {
+            root.setFocusableInTouchMode(true);
+            root.requestFocus();
+        }
+        InputMethodManager keyboard = (InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+        if (keyboard != null && token != null) keyboard.hideSoftInputFromWindow(token, 0);
+    }
+
     private void reset(String name) {
+        if ("login".equals(screen)) hideKeyboard();
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | ("login".equals(name) ? WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+                : WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN));
         screen = name;
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -215,7 +228,7 @@ public final class MainActivity extends Activity {
         text = null;
         pane = null;
         reset("home");
-        heading("BookOrbit Legacy 0.0.8");
+        heading("BookOrbit Legacy 0.0.9");
         info(api == null ? "Сервер не подключён. Скачанные книги доступны без сети." : "Подключено: " + api.base);
         addButton(api == null ? "Подключиться к BookOrbit" : "Библиотеки", () -> {
             if (api == null) loginScreen(); else libraries();
@@ -261,10 +274,12 @@ public final class MainActivity extends Activity {
                 message("Введи логин и пароль");
                 return;
             }
+            hideKeyboard();
             Runnable go = () -> async("Подключение…", () -> {
                 connection.login(u, p);
                 return connection;
             }, (a) -> {
+                hideKeyboard();
                 api = a;
                 scope = scopeKey(a.base, a.userId);
                 prefs.edit().putString("scope", scope).putString("server", a.base).putString("username", u).apply();
@@ -546,10 +561,7 @@ public final class MainActivity extends Activity {
     private void openReader(Opened o, int at) {
         readerOrigin = screen;
         returnOffset = -1;
-        showStatus = prefs.getBoolean("readerStatus", true);
-        paged = prefs.getBoolean("pages", true);
-        mirror = prefs.getBoolean("mirror", false);
-        volume = prefs.getBoolean("volume", false);
+        style = ReaderStyle.read(prefs);
         current = o.record;
         if (current.onlineOnly) message("Книга открыта для чтения. Скачивание недоступно (HTTP 403).");
         book = o.book;
@@ -578,7 +590,10 @@ public final class MainActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused && pane != null) fullscreen();
+        if (focused && !"login".equals(screen)) {
+            hideKeyboard();
+            if (pane != null) fullscreen();
+        }
     }
 
     @Override public boolean onKeyDown(int code, KeyEvent event) {
@@ -586,7 +601,7 @@ public final class MainActivity extends Activity {
             if (!busy && event.getRepeatCount() == 0) pane.toggle();
             return true;
         }
-        if (pane != null && paged && volume && !pane.isOpen() && !busy
+        if (pane != null && style.paged && style.volume && !pane.isOpen() && !busy
                 && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
             volumeDown = code;
             if (event.getRepeatCount() == 0) moveWindow(code == KeyEvent.KEYCODE_VOLUME_DOWN ? 1 : -1);
@@ -609,16 +624,25 @@ public final class MainActivity extends Activity {
 
     private void reader() {
         // Keep the originating list and its scroll position, detached while reading.
+        hideKeyboard();
         screen = "reader";
         fullscreen();
-        pane = new ReaderPane(this, current.name, night, fontSize, showStatus, mode(), new ReaderPane.Actions() {
+        ReaderStyle.light(getWindow(), style.brightness);
+        pane = new ReaderPane(this, current.name, style, mode(), new ReaderPane.Actions() {
+            @Override public void light(int value, boolean save) {
+                ReaderStyle.light(getWindow(), value);
+                if (save) {
+                    style.brightness = value;
+                    prefs.edit().putInt("brightness", value).apply();
+                }
+            }
             @Override public void leave() { closeBook(); }
             @Override public void contents() { toc(); }
             @Override public void appearance() { readerSettings(); }
             @Override public void sync() { comparePositions(); }
             @Override public void move(int direction) { moveWindow(direction); }
             @Override public void scrolled(ScrollView source) {
-                if (paged || scroll != source || restoring || pane == null) return;
+                if (style.paged || scroll != source || restoring || pane == null) return;
                 int next = visibleOffset();
                 if (offset != next) {
                     offset = next;
@@ -635,15 +659,23 @@ public final class MainActivity extends Activity {
                 }
             }
         });
-        pane.pages(paged, mirror);
+        pane.pages(style.paged, style.mirror);
         text = pane.text;
         scroll = pane.scroll;
+        scroll.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (v != scroll || restoring || oldBottom <= oldTop || oldRight <= oldLeft) return;
+            if (right-left == oldRight-oldLeft && bottom-top == oldBottom-oldTop) return;
+            // A late IME resize can arrive after the initial page was already measured.
+            if (right > left && bottom > top) renderAt(offset);
+        });
+        pane.setFocusableInTouchMode(true);
         setContentView(pane);
+        pane.requestFocus();
         renderAt(offset);
-        if (paged && !prefs.getBoolean("pageHint", false)) {
+        if (style.paged && !prefs.getBoolean("pageHint", false)) {
             message("Коснись края или проведи вбок, чтобы листать. Меню открывается по центру.");
             prefs.edit().putBoolean("pageHint", true).apply();
-        } else if (!paged && !prefs.getBoolean("readerHint", false)) {
+        } else if (!style.paged && !prefs.getBoolean("readerHint", false)) {
             message("Коснись центра, чтобы открыть меню. В конце текста проведи вверх ещё раз.");
             prefs.edit().putBoolean("readerHint", true).apply();
         }
@@ -698,94 +730,22 @@ public final class MainActivity extends Activity {
         scroll = null;
         text = null;
         pane = null;
+        ReaderStyle.light(getWindow(), -1);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
         setContentView(root);
     }
 
     private AlertDialog.Builder readerDialog() {
-        return new AlertDialog.Builder(this, night ? AlertDialog.THEME_HOLO_DARK : AlertDialog.THEME_HOLO_LIGHT);
+        return new AlertDialog.Builder(this, style.theme == ReaderStyle.NIGHT ? AlertDialog.THEME_HOLO_DARK : AlertDialog.THEME_HOLO_LIGHT);
     }
 
     private void readerSettings() {
-        AlertDialog.Builder builder = readerDialog();
-        Context themed = builder.getContext();
-        LinearLayout form = new LinearLayout(themed);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(16), dp(8), dp(16), 0);
-        LinearLayout sizes = new LinearLayout(themed);
-        Button smaller = new Button(themed);
-        smaller.setText("А−");
-        smaller.setContentDescription("Уменьшить шрифт");
-        Button larger = new Button(themed);
-        larger.setText("А+");
-        larger.setContentDescription("Увеличить шрифт");
-        TextView value = new TextView(themed);
-        value.setTextSize(20);
-        value.setGravity(Gravity.CENTER);
-        sizes.addView(smaller, new LinearLayout.LayoutParams(0, dp(48), 1));
-        sizes.addView(value, new LinearLayout.LayoutParams(0, dp(48), 1));
-        sizes.addView(larger, new LinearLayout.LayoutParams(0, dp(48), 1));
-        form.addView(sizes);
-        final int[] size = {fontSize};
-        Runnable refresh = () -> {
-            value.setText(String.valueOf(size[0]));
-            smaller.setEnabled(size[0] > 14);
-            larger.setEnabled(size[0] < 40);
-        };
-        refresh.run();
-        smaller.setOnClickListener(v -> { size[0] -= 2; refresh.run(); });
-        larger.setOnClickListener(v -> { size[0] += 2; refresh.run(); });
-        CheckBox dark = new CheckBox(themed);
-        dark.setText("Ночная тема");
-        dark.setChecked(night);
-        form.addView(dark, new LinearLayout.LayoutParams(-1, dp(48)));
-        CheckBox status = new CheckBox(themed);
-        status.setText("Строка прогресса");
-        status.setChecked(showStatus);
-        form.addView(status, new LinearLayout.LayoutParams(-1, dp(48)));
-        RadioGroup layout = new RadioGroup(themed);
-        layout.setOrientation(LinearLayout.HORIZONTAL);
-        RadioButton sheets = new RadioButton(themed);
-        RadioButton continuous = new RadioButton(themed);
-        sheets.setId(View.generateViewId());
-        continuous.setId(View.generateViewId());
-        sheets.setText("Страницы");
-        continuous.setText("Прокрутка");
-        layout.addView(sheets, new RadioGroup.LayoutParams(0, -2, 1));
-        layout.addView(continuous, new RadioGroup.LayoutParams(0, -2, 1));
-        layout.check(paged ? sheets.getId() : continuous.getId());
-        form.addView(layout, 0);
-        CheckBox mirrored = new CheckBox(themed);
-        mirrored.setText("Зеркальные касания и свайпы");
-        mirrored.setChecked(mirror);
-        CheckBox keys = new CheckBox(themed);
-        keys.setText("Листать клавишами громкости");
-        keys.setChecked(volume);
-        for (CheckBox choice : new CheckBox[]{mirrored, keys}) {
-            choice.setMinHeight(dp(48));
-            choice.setEnabled(paged);
-            form.addView(choice);
-        }
-        layout.setOnCheckedChangeListener((group, id) -> {
-            mirrored.setEnabled(sheets.isChecked());
-            keys.setEnabled(sheets.isChecked());
-        });
-        ScrollView container = new ScrollView(themed);
-        container.addView(form);
-        builder.setTitle("Оформление").setView(container).setNegativeButton("Отмена", null)
-                .setPositiveButton("Применить", (d,w) -> {
-                    fontSize = size[0];
-                    night = dark.isChecked();
-                    showStatus = status.isChecked();
-                    if (sender != null && !sheets.isChecked()) sender.cancelPending();
-                    paged = sheets.isChecked();
-                    mirror = mirrored.isChecked();
-                    volume = keys.isChecked();
-                    prefs.edit().putInt("font", fontSize).putBoolean("night", night)
-                            .putBoolean("pages", paged).putBoolean("mirror", mirror).putBoolean("volume", volume)
-                            .putBoolean("readerStatus", showStatus).apply();
-                    reader();
-                }).show();
+        new ReaderSettings(this, prefs, chosen -> {
+            if (sender != null && !chosen.paged) sender.cancelPending();
+            style = chosen;
+            style.save(prefs);
+            reader();
+        }).show();
     }
 
     private void jump(int at) {
@@ -799,7 +759,7 @@ public final class MainActivity extends Activity {
 
     private void moveWindow(int direction) {
         if (restoring || busy) return;
-        if (paged) {
+        if (style.paged) {
             if (pages == null) return;
             pane.panels(false);
             if (!pages.turn(direction)) {
@@ -845,8 +805,8 @@ public final class MainActivity extends Activity {
         target.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
                 target.getViewTreeObserver().removeOnPreDrawListener(this);
-                if (render != renderId || scroll != target || !paged) return true;
-                pages = new PageFlow(book.text, offset, text, target.getWidth(), target.getHeight());
+                if (render != renderId || scroll != target || !style.paged) return true;
+                pages = new PageFlow(book.text, offset, text, target.getWidth(), target.getHeight(), dp(style.indent));
                 showPage();
                 restoring = false;
                 return false;
@@ -858,7 +818,7 @@ public final class MainActivity extends Activity {
     private void renderAt(int at, boolean tail) {
         offset = clamp(at);
         pages = null;
-        if (paged) {
+        if (style.paged) {
             repaginate();
             return;
         }
@@ -879,7 +839,7 @@ public final class MainActivity extends Activity {
         final int wanted = offset;
         final ScrollView active = scroll;
         final TextView tv = text;
-        tv.setText(book.text.substring(chunkStart, chunkEnd));
+        tv.setText(ReaderStyle.format(book.text, chunkStart, chunkEnd, dp(style.indent)));
         updateIndicator();
         if (!tail) persistOffset();
         // A posted callback can run before the TextView has been measured on KitKat.
@@ -985,7 +945,7 @@ public final class MainActivity extends Activity {
                         prefs.edit().putBoolean(scope + "_autoPage", true).apply();
                         attachSender(session);
                         pane.panels(false);
-                        message(paged ? "Автоотправка включена со следующей страницы."
+                        message(style.paged ? "Автоотправка включена со следующей страницы."
                                 : "Для автоотправки выбери «Аа» → «Страницы».");
                     })).show();
     }
@@ -1039,7 +999,7 @@ public final class MainActivity extends Activity {
         form.addView(automatic);
         if (autoEnabled()) {
             TextView detail = new TextView(themed);
-            detail.setText(!paged ? "Доступно в режиме «Страницы»." :
+            detail.setText(!style.paged ? "Доступно в режиме «Страницы»." :
                     autoStatus == null ? "Только вперёд. При выходе — сразу." : autoStatus);
             form.addView(detail);
         }
