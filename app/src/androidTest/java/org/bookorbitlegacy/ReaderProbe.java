@@ -130,6 +130,8 @@ final class ReaderProbe {
                     || label.getLayout().getEllipsisCount(0)!=0)
                 throw new AssertionError("Time clipped or absent: "+label.getText());
         }
+        checkTimeInk(target,target.chapterTime);
+        checkTimeInk(target,target.bookTime);
         if (viewport != target.scroll.getHeight() || firstLine(target) != before)
             throw new AssertionError("Opening controls moved the text");
         for (String label : new String[]{"К списку книг", "Поиск по книге", "Закладки", "Переход по книге",
@@ -154,6 +156,22 @@ final class ReaderProbe {
         if (w==600 && h==960 && font==22 && !night) samplePage(target,style,width,height);
     }
 
+    // A non-empty TextView can still paint outside its clip with singleLine + END on KitKat.
+    private void checkTimeInk(ReaderPane target,TextView label) {
+        android.graphics.Rect area=new android.graphics.Rect(0,0,label.getWidth(),label.getHeight());
+        target.offsetDescendantRectToMyCoords(label,area);
+        android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(area.width(),area.height(),
+                android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas=new android.graphics.Canvas(image);
+        canvas.translate(-area.left,-area.top);
+        target.draw(canvas);
+        int ink=0;
+        for (int y=0;y<area.height();y++) for (int x=0;x<area.width();x++)
+            if (android.graphics.Color.red(image.getPixel(x,y))>150) ink++;
+        image.recycle();
+        if (ink<20) throw new AssertionError("Missing drawn reading time: "+label.getText());
+    }
+
     private void samplePage(ReaderPane target,ReaderStyle style,int width,int height) {
         target.pages(true,false);
         target.scroll.scrollTo(0,0);
@@ -169,6 +187,9 @@ final class ReaderProbe {
         target.update(fixture,start,"Офлайн",true,true);
         target.panels(true);
         layout(target,width,height);
+        if (!"Глава ≈ 5 мин".contentEquals(target.chapterTime.getText())
+                || !"Книга ≈ 26 мин".contentEquals(target.bookTime.getText()))
+            throw new AssertionError("Unexpected sample estimates: "+target.bookTime.getText());
         capture(report,target,600,"PROSE");
         SeekBar bar=(SeekBar)find(target,"Переход по книге");
         report.putString("geometry","PROSE_METRICS width="+available+" indent="+tv.getLayout().getPrimaryHorizontal(0)

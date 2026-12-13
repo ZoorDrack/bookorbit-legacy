@@ -117,9 +117,8 @@ final class ReaderPane extends FrameLayout {
         times.setPadding(dp(16),0,dp(16),dp(8));
         chapterTime=line(12,CREAM);
         bookTime=line(12,CREAM);
-        bookTime.setGravity(Gravity.END);
         times.addView(chapterTime,fill());
-        times.addView(bookTime,fill());
+        times.addView(bookTime);
         times.setVisibility(style.showTime ? VISIBLE : GONE);
         bottom.addView(times);
         FrameLayout track = new FrameLayout(context);
