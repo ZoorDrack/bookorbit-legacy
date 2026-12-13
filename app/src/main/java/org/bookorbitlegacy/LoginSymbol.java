@@ -5,7 +5,7 @@ import android.graphics.drawable.Drawable;
 
 /** Monoline glyphs on a 24 unit grid, including on pre-vector Android. */
 final class LoginSymbol extends Drawable {
-    static final int SERVER=1, USER=2, KEY=3, SHOW=4, HIDE=5, ARROW=6, BOOK=7, BACK=8;
+    static final int SERVER=1, USER=2, KEY=3, SHOW=4, HIDE=5, ARROW=6, BOOK=7, BACK=8, DOWNLOAD=9, LIBRARY=10, NEXT=11, SWITCH=12;
     private final int kind, size;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -49,6 +49,19 @@ final class LoginSymbol extends Drawable {
                 s.moveTo(12,6); s.quadTo(8,3,2,4); s.lineTo(2,18);
                 s.quadTo(8,17,12,20); s.quadTo(16,17,22,18); s.lineTo(22,4);
                 s.quadTo(16,3,12,6); s.lineTo(12,20); break;
+            case DOWNLOAD:
+                c.drawLine(12,3,12,15,p);
+                s.moveTo(7,10); s.lineTo(12,15); s.lineTo(17,10);
+                s.moveTo(3,15); s.lineTo(3,20); s.lineTo(21,20); s.lineTo(21,15); break;
+            case LIBRARY:
+                c.drawLine(4,4,4,20,p); c.drawLine(9,4,9,20,p);
+                c.drawLine(14,5,20,20,p); c.drawLine(3,8,5,8,p); break;
+            case NEXT:
+                s.moveTo(9,6); s.lineTo(15,12); s.lineTo(9,18); break;
+            case SWITCH:
+                c.drawLine(4,7,20,7,p); c.drawLine(4,17,20,17,p);
+                s.moveTo(16,3); s.lineTo(20,7); s.lineTo(16,11);
+                s.moveTo(8,13); s.lineTo(4,17); s.lineTo(8,21); break;
             case BACK: case ARROW:
                 if (kind==BACK) c.rotate(180,12,12);
                 c.drawLine(4,12,20,12,p);

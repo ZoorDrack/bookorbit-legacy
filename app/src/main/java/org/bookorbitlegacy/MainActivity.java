@@ -3,7 +3,6 @@ package org.bookorbitlegacy;
 import android.app.*;
 import android.os.*;
 import android.content.*;
-import android.graphics.Color;
 import android.view.*;
 import android.view.inputmethod.InputMethodManager;
 import android.content.res.Configuration;
@@ -28,7 +27,8 @@ public final class MainActivity extends Activity {
     private String screen = "";
     private int libraryId;
     private int page;
-    private int total;
+    private ShelfView previousShelf;
+    private String previousScreen;
     private String libraryName = "";
     private Record current;
     private Fb2 book;
@@ -179,58 +179,25 @@ public final class MainActivity extends Activity {
                 | ("login".equals(name) ? WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
                 : WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN));
         screen = name;
-        root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(12), dp(8), dp(12), dp(8));
-        root.setBackgroundColor(Color.rgb(246, 242, 232));
-        if ("login".equals(name) || "home".equals(name)) {
-            ScrollView form = new ScrollView(this);
-            form.setFillViewport(true);
-            form.addView(root);
-            setContentView(form);
-        } else setContentView(root);
+        previousShelf = null;
+        previousScreen = null;
     }
 
-    private TextView label(String s, int size) {
-        TextView v = new TextView(this);
-        v.setText(s);
-        v.setTextSize(size);
-        v.setTextColor(Color.rgb(35, 32, 28));
-        v.setPadding(dp(4), dp(5), dp(4), dp(5));
-        return v;
+    private Runnable ready(Runnable action) {
+        return () -> { if (!busy) action.run(); };
     }
 
-    private Button btn(String s, Runnable action) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setOnClickListener((v) -> {
-            if (!busy) action.run();
-        });
-        return b;
-    }
-
-    private void addButton(String s, Runnable r) {
-        root.addView(btn(s, r), new LinearLayout.LayoutParams(-1, -2));
-    }
-
-    private LinearLayout row() {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        root.addView(r, new LinearLayout.LayoutParams(-1, -2));
-        return r;
-    }
-
-    private void rowButton(LinearLayout row, String s, Runnable r) {
-        row.addView(btn(s, r), new LinearLayout.LayoutParams(0, -2, 1));
-    }
-
-    private void heading(String s) {
-        root.addView(label(s, 23));
-    }
-
-    private void info(String s) {
-        root.addView(label(s, 15));
+    private void showShelf(String screenName, ShelfView shelf) {
+        boolean remember = "offline".equals(screenName) && ("catalog".equals(screen) || "libraries".equals(screen));
+        LinearLayout parent = root;
+        String origin = screen;
+        reset(screenName);
+        if (remember) {
+            previousShelf = (ShelfView)parent;
+            previousScreen = origin;
+        }
+        root = shelf;
+        setContentView(root);
     }
 
     private void message(String s) {
@@ -304,19 +271,23 @@ public final class MainActivity extends Activity {
             loginScreen();
             return;
         }
-        reset("home");
-        heading("BookOrbit Legacy 0.0.15");
-        info("Подключено: " + api.base);
-        addButton("Библиотеки", this::libraries);
-        addButton("Скачанные книги", this::offline);
-        addButton("Другое подключение", this::loginScreen);
-        info("FB2 · Обмен позициями — в меню «Синхронизация». Там же можно отключить учёт времени чтения в BookOrbit.");
-        if (sessions != null) info("Статистика чтения · " + sessions.status());
+        ArrayList<ShelfView.Entry> items = new ArrayList<>();
+        items.add(new ShelfView.Entry(LoginSymbol.LIBRARY, "Библиотеки", "Каталог сервера", "", ready(this::libraries)));
+        items.add(new ShelfView.Entry(LoginSymbol.DOWNLOAD, "Скачанные книги", "Чтение без сети", "", ready(this::offline)));
+        items.add(new ShelfView.Entry(LoginSymbol.SWITCH, "Другое подключение", "Сменить сервер или пользователя", "", ready(this::loginScreen)));
+        ShelfView menu = new ShelfView(this, "Главное меню", api.base, null, null, "", 0, null, items, "");
+        menu.footer("BookOrbit Legacy 0.0.16" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
+        showShelf("home", menu);
     }
 
     private void loginScreen() {
         reset("login");
-        root.setPadding(0,0,0,0);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        ScrollView form = new ScrollView(this);
+        form.setFillViewport(true);
+        form.addView(root);
+        setContentView(form);
         String status = sessions == null || sessions.count() == 0 ? "" : "Статистика чтения · " + sessions.status();
         login = new LoginView(this, prefs.getString("server",""), prefs.getString("username",""), api != null, status);
         root.addView(login, new LinearLayout.LayoutParams(-1,-1));
@@ -397,78 +368,91 @@ public final class MainActivity extends Activity {
         return s.toString();
     }
 
+    private static String count(int n, String one, String few, String many) {
+        int last=n%10;
+        String word=n%100>=11 && n%100<=14 ? many : last==1 ? one : last>=2 && last<=4 ? few : many;
+        return n+" "+word;
+    }
+
+    private static String booksCount(int n) { return count(n,"книга","книги","книг"); }
+
     private void libraries() {
         if (api == null) {
             loginScreen();
             return;
         }
-        async("Получение библиотек…", () -> api.libraries(), (list) -> {
-            reset("libraries");
-            heading("Библиотеки");
-            addButton("← Главное меню", this::home);
-            if (list.length() == 0) info("Вход выполнен. Нет доступных библиотек. Проверь права пользователя на сервере.");
-            ArrayList<String> names = new ArrayList<>();
-            ArrayList<Integer> ids = new ArrayList<>();
-            for (int i = 0; i < list.length(); i++) {
-                JSONObject l = list.getJSONObject(i);
-                names.add(l.optString("name", "Библиотека"));
-                ids.add(l.getInt("id"));
+        async("Получение библиотек…", () -> api.libraries(), list -> {
+            ArrayList<ShelfView.Entry> items = new ArrayList<>();
+            for (int i=0; i<list.length(); i++) {
+                JSONObject library = list.getJSONObject(i);
+                int id = library.getInt("id");
+                String name = clean(library,"name","Библиотека");
+                int size = library.optInt("bookCount",-1);
+                items.add(new ShelfView.Entry(LoginSymbol.LIBRARY,name,size<0 ? "" : booksCount(size),"",ready(() -> {
+                    libraryId=id;
+                    libraryName=name;
+                    loadPage(0);
+                })));
             }
-            list(names, (index) -> {
-                libraryId = ids.get(index);
-                libraryName = names.get(index);
-                loadPage(0);
-            });
+            showShelf("libraries", new ShelfView(this,"Библиотеки",
+                    count(items.size(),"библиотека","библиотеки","библиотек"),
+                    "Главное меню",this::onBackPressed,"Скачанные",LoginSymbol.DOWNLOAD,ready(this::offline),
+                    items,"Нет доступных библиотек. Проверь права пользователя на сервере."));
         });
     }
 
-    private interface Selected {
-
-        void choose(int index);
+    private static String clean(JSONObject data,String field,String fallback) {
+        String value=data.isNull(field) ? "" : data.optString(field).trim().replace('\n',' ').replace('\r',' ');
+        return value.isEmpty() ? fallback : value;
     }
 
-    private void list(ArrayList<String> items, Selected choice) {
-        ListView lv = new ListView(this);
-        lv.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, items));
-        lv.setOnItemClickListener((parent,v,pos,id) -> {
-            if (!busy) choice.choose(pos);
-        });
-        root.addView(lv, new LinearLayout.LayoutParams(-1, 0, 1));
+    private static String formats(JSONObject book) {
+        JSONArray files=book.optJSONArray("files");
+        if (files==null) return "";
+        LinkedHashSet<String> names=new LinkedHashSet<>();
+        for (int i=0;i<files.length();i++) {
+            JSONObject entry=files.optJSONObject(i);
+            if (entry==null) continue;
+            String value=clean(entry,"format","").toUpperCase(Locale.ROOT);
+            if (!value.isEmpty()) names.add(value);
+        }
+        return android.text.TextUtils.join(" · ",names);
+    }
+
+    private static ShelfView.Entry bookRow(String label,String details,Runnable action) {
+        int at=label.indexOf('\n');
+        return new ShelfView.Entry(0,at<0 ? label : label.substring(0,at),
+                at<0 ? "" : label.substring(at+1),details,action);
     }
 
     private void loadPage(int target) {
-        async("Загрузка каталога…", () -> api.books(libraryId, target), (data) -> {
-            page = target;
-            total = data.optInt("total", 0);
-            JSONArray items = data.getJSONArray("items");
-            reset("catalog");
-            heading(libraryName);
-            LinearLayout nav = row();
-            rowButton(nav, "← Библиотеки", this::libraries);
-            rowButton(nav, "Скачанные", this::offline);
-            info("Страница " + (page + 1) + " · книг: " + total);
-            ArrayList<String> names = new ArrayList<>();
-            ArrayList<Integer> ids = new ArrayList<>();
-            for (int i = 0; i < items.length(); i++) {
-                JSONObject b = items.getJSONObject(i);
-                names.add(title(b));
-                ids.add(b.getInt("id"));
+        async("Загрузка каталога…", () -> api.books(libraryId,target), data -> {
+            JSONArray results=data.getJSONArray("items");
+            int total=Math.max(data.optInt("total",0),target*50+results.length());
+            ArrayList<ShelfView.Entry> items=new ArrayList<>();
+            for (int i=0;i<results.length();i++) {
+                JSONObject b=results.getJSONObject(i);
+                int bookId=b.getInt("id");
+                items.add(bookRow(title(b),formats(b),ready(() -> openServer(bookId))));
             }
-            list(names, (i) -> openServer(ids.get(i)));
-            LinearLayout pages = row();
-            if (page > 0) rowButton(pages, "Предыдущая", () -> loadPage(page - 1));
-            if ((page + 1) * 50 < total) rowButton(pages, "Следующая", () -> loadPage(page + 1));
+            page=target;
+            ShelfView view=new ShelfView(this,libraryName,"Каталог · "+booksCount(total),
+                    "К библиотекам",this::onBackPressed,"Скачанные",LoginSymbol.DOWNLOAD,ready(this::offline),
+                    items,"В этой библиотеке пока нет книг.");
+            view.pages(page,(total+49)/50,ready(() -> loadPage(page-1)),ready(() -> loadPage(page+1)));
+            showShelf("catalog",view);
         });
     }
 
     private String title(JSONObject b) {
-        String s = b.isNull("title") ? "Без названия" : b.optString("title", "Без названия");
+        String s = clean(b,"title","Без названия");
         JSONArray authors = b.optJSONArray("authors");
         if (authors != null && authors.length() > 0) {
             StringBuilder a = new StringBuilder();
             for (int i = 0; i < authors.length(); i++) {
                 Object item = authors.opt(i);
-                String n = item instanceof JSONObject ? ((JSONObject)item).optString("name") : authors.optString(i);
+                String n = item instanceof JSONObject ? clean((JSONObject)item,"name","")
+                        : item instanceof String ? ((String)item).trim() : "";
                 if (!n.isEmpty()) {
                     if (a.length() > 0) a.append(", ");
                     a.append(n);
@@ -565,11 +549,7 @@ public final class MainActivity extends Activity {
         scroll = null;
         text = null;
         pane = null;
-        reset("offline");
-        heading("Скачанные книги");
-        addButton("← Главное меню", this::home);
-        ArrayList<Record> records = new ArrayList<>();
-        ArrayList<String> names = new ArrayList<>();
+        ArrayList<ShelfView.Entry> items = new ArrayList<>();
         if (!scope.isEmpty()) try {
             File[] files = directory().listFiles();
             if (files != null) {
@@ -580,8 +560,8 @@ public final class MainActivity extends Activity {
                         try {
                             int id = Integer.parseInt(n.substring(0, n.length() - 4));
                             String title = prefs.getString(key(id, "name"), "FB2 #" + id);
-                            records.add(new Record(id, title));
-                            names.add(title);
+                            String size=android.text.format.Formatter.formatFileSize(this,f.length());
+                            items.add(bookRow(title,"FB2  ·  "+size,ready(() -> openLocal(id,title))));
                         } catch (NumberFormatException ignored) {
                         }
                     }
@@ -590,14 +570,17 @@ public final class MainActivity extends Activity {
         } catch (IOException e) {
             error(e);
         }
-        if (names.isEmpty()) info("Пока нет скачанных книг. Открой FB2 в каталоге сервера.");
-        list(names, (i) -> {
-            Record r = records.get(i);
-            async("Открытие книги…", () -> {
-                Fb2 b = Fb2.parse(file(r.fileId));
-                return new Opened(r, b, null, null);
-            }, this::chooseInitial);
-        });
+        showShelf("offline",new ShelfView(this,"Скачанные книги",booksCount(items.size())+" на устройстве",
+                api==null ? "Ко входу" : "Назад",this::onBackPressed,"Библиотеки",LoginSymbol.LIBRARY,
+                api==null ? null : ready(this::libraries),items,
+                "Пока нет скачанных книг. Открой FB2 в каталоге сервера, чтобы читать без сети."));
+    }
+
+    private void openLocal(int fileId,String title) {
+        async("Открытие книги…", () -> {
+            Fb2 b=Fb2.parse(file(fileId));
+            return new Opened(new Record(fileId,title),b,null,null);
+        }, this::chooseInitial);
     }
 
     private static final class Position {
@@ -1253,6 +1236,12 @@ public final class MainActivity extends Activity {
             if (pane.showingNote()) pane.closeNote();
             else if (pane.isOpen()) pane.panels(false);
             else closeBook();
+        } else if ("offline".equals(screen) && previousShelf!=null) {
+            root=previousShelf;
+            screen=previousScreen;
+            previousShelf=null;
+            previousScreen=null;
+            setContentView(root);
         } else if ("catalog".equals(screen)) {
             libraries();
         } else if (!"home".equals(screen) && !(login != null && api == null)) {

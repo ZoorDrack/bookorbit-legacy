@@ -327,7 +327,12 @@ final class ReaderProbe {
         StringBuilder preview=new StringBuilder();
         for (int i=0;i<data.length();i+=1000)
             preview.append("\n").append(key).append("_PREVIEW ").append(data,i,Math.min(i+1000,data.length()));
-        report.putString(key,preview.toString());
+        // Keep individual binder transactions small on API 19.
+        if (key.equals("SHELVES") || key.equals("CATALOG") || key.equals("LOCAL")) {
+            android.os.Bundle part=new android.os.Bundle();
+            part.putString(key,preview.toString());
+            test.sendStatus(1,part);
+        } else report.putString(key,preview.toString());
     }
 
     private static void hasStyle(android.text.Spanned value,String word,Class<?> type) {
@@ -556,17 +561,29 @@ final class ReaderProbe {
         if (!dir.mkdirs() && !dir.isDirectory()) throw new AssertionError("Test directory");
         if (!sample.renameTo(new File(dir, "42.fb2"))) throw new AssertionError("Test fixture");
         SharedPreferences prefs = app.getSharedPreferences("legacy", Context.MODE_PRIVATE);
+        String[] localNames={"Дорога к маяку\nАндрей Ветров","Письма из старого города\nЕлена Озёрная",
+                "По ту сторону реки\nЛев Морев","Атлас ночного неба\nСофья Лунина"};
+        for (int i=0;i<localNames.length;i++) {
+            int id=43+i;
+            try (java.io.InputStream in=new java.io.FileInputStream(new File(dir,"42.fb2"));
+                 java.io.OutputStream out=new java.io.FileOutputStream(new File(dir,id+".fb2"))) {
+                Api.copy(in,out,Api.BOOK_LIMIT);
+            }
+            prefs.edit().putString("demo_"+id+"_name",localNames[i]).apply();
+        }
         int start = 1321;
-        if (!prefs.edit().putString("scope","demo").putString("demo_42_name","Тест")
+        if (!prefs.edit().putString("scope","demo").putString("demo_42_name","Тихая бухта\nАнна Волина")
                 .putBoolean("pages",false).putBoolean("readerHint",true).putInt(POSITION,start).commit()) throw new AssertionError("Test state");
         Intent intent = new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity = (MainActivity)test.startActivitySync(intent);
         await("home", () -> loginView().other.performClick());
-        await("library", () -> {
-            ViewGroup listScreen = (ViewGroup)page();
-            ListView list = (ListView)listScreen.getChildAt(listScreen.getChildCount()-1);
-            return list.getChildCount() > 0 && list.performItemClick(list.getChildAt(0),0,0);
+        await("downloaded shelf", () -> {
+            ShelfView local=shelf("Скачанные книги",5);
+            if (local==null) return false;
+            capture(report,local,360,"LOCAL");
+            return true;
         });
+        selectFirst("library");
         await("initial offset", () -> {
             if (!(page() instanceof ReaderPane)) return false;
             pane = (ReaderPane)page();
@@ -629,11 +646,7 @@ final class ReaderProbe {
     private void checkPages(SharedPreferences prefs, int start) {
         prefs.edit().putBoolean("pages",true).putBoolean("volume",true)
                 .putBoolean("pageHint",true).putInt("font",40).apply();
-        await("reopen paginated", () -> {
-            ViewGroup listScreen = (ViewGroup)page();
-            ListView list = (ListView)listScreen.getChildAt(listScreen.getChildCount()-1);
-            return list.getChildCount() > 0 && list.performItemClick(list.getChildAt(0),0,0);
-        });
+        selectFirst("reopen paginated");
         await("first page", () -> {
             if (!(page() instanceof ReaderPane)) return false;
             pane = (ReaderPane)page();
@@ -840,13 +853,63 @@ final class ReaderProbe {
 
     private void selectFirst(String stage) {
         await(stage, () -> {
-            if (!(page() instanceof LinearLayout)) return false;
-            ViewGroup group = (ViewGroup)page();
-            View last = group.getChildAt(group.getChildCount()-1);
-            if (!(last instanceof ListView)) return false;
-            ListView list = (ListView)last;
+            if (!(page() instanceof ShelfView)) return false;
+            GridView list=((ShelfView)page()).grid;
             return list.getChildCount()>0 && list.performItemClick(list.getChildAt(0),0,0);
         });
+    }
+
+    private ShelfView shelf(String title,int expected) {
+        if (!(page() instanceof ShelfView)) return null;
+        ShelfView v=(ShelfView)page();
+        if (!title.contentEquals(v.title.getText()) || v.grid.getCount()!=expected || v.getWidth()==0) return null;
+        return expected==0 || v.grid.getChildCount()>0 ? v : null;
+    }
+
+    private void tabletCatalog(ShelfView view) {
+        int oldWidth=view.getWidth(), oldHeight=view.getHeight();
+        float dp=view.getResources().getDisplayMetrics().density;
+        int w=Math.round(800*dp),h=Math.round(600*dp);
+        view.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+        view.layout(0,0,w,h);
+        if (view.grid.getNumColumns()!=2 || view.grid.getChildCount()<4)
+            throw new AssertionError("Expected tablet columns");
+        capture(report,view,800,"CATALOG");
+        view.measure(View.MeasureSpec.makeMeasureSpec(oldWidth,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(oldHeight,View.MeasureSpec.EXACTLY));
+        view.layout(0,0,oldWidth,oldHeight);
+    }
+
+    private void browseShelves() {
+        await("server libraries", () -> {
+            ShelfView libraries=shelf("Библиотеки",6);
+            if (libraries==null) return false;
+            if (libraries.grid.getNumColumns()!=1) throw new AssertionError("Phone columns");
+            capture(report,libraries,360,"SHELVES");
+            return true;
+        });
+        selectFirst("select library");
+        await("catalog page one", () -> {
+            ShelfView first=shelf("Домашняя библиотека",50);
+            if (first==null) return false;
+            tabletCatalog(first);
+            return find(first,"Следующая страница каталога").performClick();
+        });
+        ShelfView[] second=new ShelfView[1];
+        await("catalog page two", () -> {
+            second[0]=shelf("Домашняя библиотека",1);
+            return second[0]!=null && find(second[0],"Скачанные").performClick();
+        });
+        await("empty downloads", () -> {
+            if (shelf("Скачанные книги",0)==null) return false;
+            activity.onBackPressed();
+            if (page()!=second[0]) throw new AssertionError("Lost catalog page");
+            return true;
+        });
+        await("return to first page", () -> find(second[0],"Предыдущая страница каталога").performClick());
+        await("catalog loaded again", () -> shelf("Домашняя библиотека",50)!=null);
+        selectFirst("open demo book");
     }
 
     private void checkLogin(SharedPreferences prefs) {
@@ -902,14 +965,7 @@ final class ReaderProbe {
         await("login returned full height", () -> page() instanceof LinearLayout && visibleHeight() >= full[0]-2
                 && !(activity.getCurrentFocus() instanceof EditText));
         if (offline.count() == 0) throw new AssertionError("Login flushed another profile");
-        selectFirst("select library");
-        await("open demo book", () -> {
-            if (!(page() instanceof LinearLayout)) return false;
-            ViewGroup group = (ViewGroup)page();
-            if (group.getChildCount()<4 || !(group.getChildAt(3) instanceof ListView)) return false;
-            ListView books = (ListView)group.getChildAt(3);
-            return books.getChildCount()>0 && books.performItemClick(books.getChildAt(0),0,0);
-        });
+        browseShelves();
         await("reader after login", () -> {
             if (!(page() instanceof ReaderPane)) return false;
             pane = (ReaderPane)page();

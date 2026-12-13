@@ -81,6 +81,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({'accessToken': 'demo-test-token', 'user': {'id': 1, 'username': 'demo'}})
         if self.headers.get('Authorization') != 'Bearer demo-test-token':
             return self.respond({'message': 'Unauthorized'}, 401)
+        if getattr(self.server, 'shelves', False):
+            if path == 'libraries' and self.command == 'GET':
+                return self.respond([{'id': i+1, 'name': name, 'bookCount': count}
+                                     for i, (name, count) in enumerate([
+                                         ('Домашняя библиотека', 51), ('Путешествия', 28),
+                                         ('Наука и природа', 124), ('Рассказы', 12),
+                                         ('Детская полка', 32), ('Новые поступления', 0)])])
+            if path == 'libraries/1/books' and self.command == 'POST':
+                titles = [('Тихая бухта', 'Анна Волина'), ('Дорога к маяку', 'Андрей Ветров'),
+                          ('Звёзды над перевалом', 'Ирина Белова'), ('Долгая зима на острове', 'Виктор Лесной'),
+                          ('Письма из старого города', 'Елена Озёрная'), ('По ту сторону реки', 'Лев Морев'),
+                          ('Атлас ночного неба', 'Софья Лунина'), ('Между двумя берегами', 'Анна Волина')]
+                page = body['pagination']['page']
+                rows = [dict(CARD, id=7+i, title=titles[i%8][0], authors=[{'name': titles[i%8][1]}])
+                        for i in range(50*page, min(50*(page+1), 51))]
+                return self.respond({'items': rows, 'total': 51, 'page': page, 'size': 50})
         if path == 'libraries' and self.command == 'GET':
             return self.respond([{'id': 1, 'name': 'Тестовая библиотека'}])
         if path == 'libraries/1/books' and self.command == 'POST':
@@ -137,10 +153,12 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=8097)
     parser.add_argument('--read-only', action='store_true', help='Deny downloads but allow inline reading')
     parser.add_argument('--sync', action='store_true', help='Enable in-memory reading-progress for demo file 42')
+    parser.add_argument('--shelves', action='store_true', help='Use synthetic rows for KitKat UI tests')
     args = parser.parse_args()
     print(f'Mock: http://{args.host}:{args.port} (demo/demo, no real data)', flush=True)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.read_only = args.read_only
+    server.shelves = args.shelves
     if args.sync:
         server.demo = DemoProgress()
     server.serve_forever()

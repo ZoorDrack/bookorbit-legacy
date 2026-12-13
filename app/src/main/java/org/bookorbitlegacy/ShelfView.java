@@ -1,0 +1,246 @@
+package org.bookorbitlegacy;
+
+import android.content.Context;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.text.TextUtils;
+import android.view.*;
+import android.widget.*;
+import java.util.List;
+
+/** Shared, recyclable shelves for libraries, server results and on-device files. */
+final class ShelfView extends LinearLayout {
+    static final int PAPER=0xfff6f3eb, TEAL=0xff08645f, INK=0xff13363a, MUTED=0xff526967;
+    private static final int MATCH=LayoutParams.MATCH_PARENT, WRAP=LayoutParams.WRAP_CONTENT;
+    final GridView grid;
+    final TextView title;
+
+    private final List<Entry> rows;
+
+    static final class Entry {
+        final String name, byline, detail;
+        final int symbol;
+        final Runnable action;
+        Entry(int symbol,String name,String byline,String detail,Runnable action) {
+            this.symbol=symbol;
+            this.name=name;
+            this.byline=byline;
+            this.detail=detail;
+            this.action=action;
+        }
+    }
+
+    ShelfView(Context context,String name,String summary,String backLabel,Runnable back,
+              String link,int linkIcon,Runnable shortcut,List<Entry> items,String empty) {
+        super(context);
+        rows=items;
+        setOrientation(VERTICAL);
+        setBackgroundColor(PAPER);
+        final LinearLayout heading=new LinearLayout(context);
+        FrameLayout header=new FrameLayout(context) {
+            @Override protected void onMeasure(int ws,int hs) {
+                // Background art fills the heading, never the entire window.
+                heading.measure(ws,MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
+                super.onMeasure(ws,MeasureSpec.makeMeasureSpec(heading.getMeasuredHeight(),MeasureSpec.EXACTLY));
+            }
+        };
+        header.addView(new LoginLandscape(context),new FrameLayout.LayoutParams(MATCH,MATCH));
+        View shade=new View(context);
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xd2062c38,0x77062c38,0x09062c38}));
+        header.addView(shade,new FrameLayout.LayoutParams(MATCH,MATCH));
+        heading.setOrientation(VERTICAL);
+        LinearLayout toolbar=new LinearLayout(context);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setPadding(dp(6),dp(2),dp(14),0);
+        if (back!=null) {
+            ImageButton arrow=new ImageButton(context);
+            arrow.setContentDescription(backLabel);
+            arrow.setBackground(surface(0x00000000,0x4affffff,24,0));
+            arrow.setImageDrawable(new LoginSymbol(LoginSymbol.BACK,dp(22),Color.WHITE));
+            arrow.setOnClickListener(v -> back.run());
+            toolbar.addView(arrow,dp(48),dp(48));
+        } else {
+            ImageView logo=new ImageView(context);
+            logo.setImageResource(context.getApplicationInfo().icon);
+            logo.setPadding(dp(7),dp(7),dp(7),dp(7));
+            toolbar.addView(logo,dp(48),dp(48));
+        }
+        TextView brand=text("BookOrbit",17,0xfffff8e9,true);
+        brand.setMaxLines(1);
+        toolbar.addView(brand,new LayoutParams(0,WRAP,1));
+        if (shortcut!=null) {
+            TextView quick=control(link,linkIcon,Color.WHITE,shortcut);
+            quick.setBackground(surface(0x6606232b,0x9906232b,16,0x40ffffff));
+            quick.setPadding(dp(12),dp(8),dp(12),dp(8));
+            toolbar.addView(quick,WRAP,WRAP);
+        }
+        heading.addView(toolbar,MATCH,WRAP);
+        title=text(name,26,0xfffffcf4,true);
+        title.setMaxLines(2);
+        title.setPadding(dp(20),dp(9),dp(16),0);
+        heading.addView(title,MATCH,WRAP);
+        TextView count=text(summary,14,0xffffe2a8,false);
+        count.setMaxLines(2);
+        count.setPadding(dp(21),dp(4),dp(16),dp(20));
+        heading.addView(count,MATCH,WRAP);
+        header.addView(heading,new FrameLayout.LayoutParams(MATCH,WRAP));
+        addView(header,MATCH,WRAP);
+
+        grid=new GridView(context);
+        grid.setNumColumns(GridView.AUTO_FIT);
+        grid.setColumnWidth(dp(310));
+        grid.setHorizontalSpacing(dp(12));
+        grid.setVerticalSpacing(dp(10));
+        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        grid.setPadding(dp(14),dp(14),dp(14),dp(16));
+        grid.setClipToPadding(false);
+        grid.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        grid.setCacheColorHint(Color.TRANSPARENT);
+        grid.setAdapter(new Cards());
+        grid.setOnItemClickListener((parent,view,index,id) -> rows.get(index).action.run());
+        if (items.isEmpty()) {
+            ScrollView scroll=new ScrollView(context);
+            scroll.setFillViewport(true);
+            LinearLayout blank=new LinearLayout(context);
+            blank.setGravity(Gravity.CENTER);
+            blank.setOrientation(VERTICAL);
+            blank.setPadding(dp(24),dp(22),dp(24),dp(22));
+            ImageView book=new ImageView(context);
+            book.setImageDrawable(new LoginSymbol(LoginSymbol.BOOK,dp(40),TEAL));
+            blank.addView(book,dp(44),dp(44));
+            TextView message=text(empty,16,MUTED,false);
+            message.setPadding(0,dp(14),0,0);
+            message.setGravity(Gravity.CENTER);
+            blank.addView(message);
+            scroll.addView(blank);
+            addView(scroll,new LayoutParams(MATCH,0,1));
+        } else addView(grid,new LayoutParams(MATCH,0,1));
+    }
+
+    void footer(String caption) {
+        TextView status=text(caption,13,MUTED,false);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(dp(16),dp(6),dp(16),dp(12));
+        addView(status,MATCH,WRAP);
+    }
+
+    void pages(int current,int total,Runnable previous,Runnable next) {
+        if (total<=1) return;
+        LinearLayout row=new LinearLayout(getContext());
+        row.setBackgroundColor(0xfffffefa);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14),dp(5),dp(14),dp(5));
+        TextView prev=control("Назад",LoginSymbol.BACK,TEAL,previous);
+        TextView more=control("Далее",LoginSymbol.ARROW,TEAL,next);
+        prev.setContentDescription("Предыдущая страница каталога");
+        more.setContentDescription("Следующая страница каталога");
+        prev.setEnabled(current>0);
+        more.setEnabled(current+1<total);
+        prev.setAlpha(prev.isEnabled() ? 1f : .38f);
+        more.setAlpha(more.isEnabled() ? 1f : .38f);
+        TextView page=text((current+1)+" из "+total,14,INK,false);
+        page.setGravity(Gravity.CENTER);
+        page.setContentDescription("Страница "+page.getText());
+        row.addView(prev,new LayoutParams(0,WRAP,1));
+        row.addView(page,new LayoutParams(0,WRAP,1));
+        row.addView(more,new LayoutParams(0,WRAP,1));
+        addView(row,MATCH,WRAP);
+    }
+
+    private int dp(int d) { return Math.round(d*getResources().getDisplayMetrics().density); }
+    private TextView text(String value,int sp,int color,boolean serif) {
+        TextView t=new TextView(getContext());
+        t.setText(value);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        t.setIncludeFontPadding(false);
+        if (serif) t.setTypeface(Typeface.SERIF,Typeface.BOLD);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        return t;
+    }
+    private TextView control(String name,int icon,int color,Runnable click) {
+        TextView t=text(name,14,color,false);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(dp(48));
+        t.setFocusable(true);
+        t.setContentDescription(name);
+        t.setOnClickListener(v -> click.run());
+        t.setBackground(surface(0,0xffdcece6,12,0));
+        LoginSymbol glyph=new LoginSymbol(icon,dp(19),color);
+        boolean right=icon==LoginSymbol.ARROW;
+        t.setCompoundDrawablesWithIntrinsicBounds(right ? null : glyph,null,right ? glyph : null,null);
+        t.setCompoundDrawablePadding(dp(6));
+        return t;
+    }
+    private Drawable box(int color,int radius,int border) {
+        GradientDrawable d=new GradientDrawable();
+        d.setCornerRadius(dp(radius));
+        d.setColor(color);
+        if (border!=0) d.setStroke(dp(1),border);
+        return d;
+    }
+    private Drawable surface(int color,int active,int radius,int border) {
+        StateListDrawable states=new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed},box(active,radius,border));
+        states.addState(new int[]{android.R.attr.state_selected},box(active,radius,border));
+        states.addState(new int[]{android.R.attr.state_focused},box(active,radius,border));
+        states.addState(new int[0],box(color,radius,border));
+        return states;
+    }
+
+    private final class Card extends LinearLayout {
+        final ShelfArt art;
+        final TextView name, byline, detail;
+        Card(boolean book) {
+            super(ShelfView.this.getContext());
+            setGravity(Gravity.CENTER_VERTICAL);
+            setBackground(surface(0xfffffefa,0xffdaeee7,15,0xffe6e2d9));
+            setPadding(dp(13),dp(9),dp(12),dp(9));
+            art=new ShelfArt(getContext());
+            addView(art,dp(book ? 54 : 52),dp(book ? 72 : 52));
+            LinearLayout words=new LinearLayout(getContext());
+            words.setOrientation(VERTICAL);
+            words.setPadding(dp(14),0,dp(6),0);
+            name=text("",17,INK,true);
+            name.setMaxLines(2);
+            byline=text("",14,MUTED,false);
+            byline.setMaxLines(1);
+            byline.setPadding(0,dp(4),0,0);
+            detail=text("",12,TEAL,false);
+            detail.setMaxLines(1);
+            detail.setPadding(0,dp(5),0,0);
+            words.addView(name,MATCH,WRAP);
+            words.addView(byline,MATCH,WRAP);
+            words.addView(detail,MATCH,WRAP);
+            addView(words,new LayoutParams(0,WRAP,1));
+            ImageView more=new ImageView(getContext());
+            more.setImageDrawable(new LoginSymbol(LoginSymbol.NEXT,dp(18),0xff64827d));
+            addView(more,dp(18),dp(20));
+            int lines=2*name.getLineHeight()+byline.getLineHeight()+dp(24);
+            if (book) lines+=detail.getLineHeight()+dp(5);
+            setLayoutParams(new AbsListView.LayoutParams(MATCH,Math.max(dp(book ? 102 : 82),lines)));
+        }
+        void bind(Entry item) {
+            art.bind(item.name,item.symbol);
+            name.setText(item.name);
+            byline.setText(item.byline);
+            byline.setVisibility(item.byline.isEmpty() ? GONE : VISIBLE);
+            detail.setText(item.detail);
+            detail.setVisibility(item.detail.isEmpty() ? GONE : VISIBLE);
+        }
+    }
+
+    private final class Cards extends BaseAdapter {
+        @Override public int getCount() { return rows.size(); }
+        @Override public Entry getItem(int i) { return rows.get(i); }
+        @Override public long getItemId(int i) { return i; }
+        @Override public int getViewTypeCount() { return 2; }
+        @Override public int getItemViewType(int i) { return getItem(i).symbol==0 ? 0 : 1; }
+        @Override public View getView(int i,View recycled,ViewGroup parent) {
+            Card card=recycled==null ? new Card(getItemViewType(i)==0) : (Card)recycled;
+            card.bind(getItem(i));
+            return card;
+        }
+    }
+}
