@@ -97,6 +97,16 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Authorization') != 'Bearer demo-test-token':
             return self.respond({'message': 'Unauthorized'}, 401)
         if getattr(self.server, 'shelves', False):
+            if path == 'user-statistics/summary' and self.command == 'GET':
+                return self.respond(dict(trackedBooks=17, startedBooks=14, inProgressBooks=2,
+                                         completedBooks=12, meanProgressPercent=76.2))
+            if path == 'user-statistics/daily-reading?days=366' and self.command == 'GET':
+                today = datetime.now(timezone.utc).date()
+                return self.respond([dict(day=str(today - timedelta(days=ago)), readingSeconds=seconds,
+                                          eventsCount=count, progressDelta=0)
+                                     for ago, seconds, count in [(50, 1800, 1), (12, 3600, 2),
+                                                                 (5, 1200, 1), (3, 3120, 3),
+                                                                 (2, 2580, 2), (1, 1500, 1)]])
             if path == 'dashboard/scrollers/continue-reading?limit=50' and self.command == 'GET':
                 second = dict(id=8, title='Дорога к маяку', authors=['Андрей Ветров'],
                               files=[dict(FILE, id=43)], readingProgress=61.25)

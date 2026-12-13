@@ -10,13 +10,19 @@ import java.util.List;
 
 /** Shared, recyclable shelves for libraries, server results and on-device files. */
 final class ShelfView extends LinearLayout {
-    static final int PAPER=0xfff6f3eb, TEAL=0xff08645f, INK=0xff13363a, MUTED=0xff526967;
+    final AppColors colors;
     private static final int MATCH=LayoutParams.MATCH_PARENT, WRAP=LayoutParams.WRAP_CONTENT;
     final GridView grid;
     final TextView title;
     GridView reading;
     private TextView readingState, reload, footerStatus;
     private final FrameLayout header;
+    private final LinearLayout toolbar;
+    private final TextView count;
+    private interface Factory { ShelfView build(); }
+    private final Factory factory;
+    private Pager pager;
+    private interface Pager { void bind(ShelfView view); }
     private final java.util.ArrayList<Entry> ongoing = new java.util.ArrayList<>();
 
     private final List<Entry> rows;
@@ -42,9 +48,11 @@ final class ShelfView extends LinearLayout {
     ShelfView(Context context,String name,String summary,String backLabel,Runnable back,
               String link,int linkIcon,Runnable shortcut,List<Entry> items,String empty) {
         super(context);
+        colors=AppColors.of(context);
+        factory=() -> new ShelfView(context,name,summary,backLabel,back,link,linkIcon,shortcut,items,empty);
         rows=items;
         setOrientation(VERTICAL);
-        setBackgroundColor(PAPER);
+        setBackgroundColor(colors.paper);
         final LinearLayout heading=new LinearLayout(context);
         header=new FrameLayout(context) {
             @Override protected void onMeasure(int ws,int hs) {
@@ -59,7 +67,7 @@ final class ShelfView extends LinearLayout {
                 new int[]{0xd2062c38,0x77062c38,0x09062c38}));
         header.addView(shade,new FrameLayout.LayoutParams(MATCH,MATCH));
         heading.setOrientation(VERTICAL);
-        LinearLayout toolbar=new LinearLayout(context);
+        toolbar=new LinearLayout(context);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         toolbar.setPadding(dp(6),dp(5),dp(14),0);
         if (back!=null) {
@@ -90,7 +98,7 @@ final class ShelfView extends LinearLayout {
         title.setMaxLines(2);
         title.setPadding(dp(20),dp(6),dp(16),0);
         heading.addView(title,MATCH,WRAP);
-        TextView count=text(summary,14,0xffffe2a8,false);
+        count=text(summary,14,0xffffe2a8,false);
         count.setMaxLines(2);
         count.setPadding(dp(21),dp(4),dp(16),dp(20));
         heading.addView(count,MATCH,WRAP);
@@ -106,15 +114,37 @@ final class ShelfView extends LinearLayout {
             blank.setOrientation(VERTICAL);
             blank.setPadding(dp(24),dp(22),dp(24),dp(22));
             ImageView book=new ImageView(context);
-            book.setImageDrawable(new LoginSymbol(LoginSymbol.BOOK,dp(40),TEAL));
+            book.setImageDrawable(new LoginSymbol(LoginSymbol.BOOK,dp(40),colors.accent));
             blank.addView(book,dp(44),dp(44));
-            TextView message=text(empty,16,MUTED,false);
+            TextView message=text(empty,16,colors.muted,false);
             message.setPadding(0,dp(14),0,0);
             message.setGravity(Gravity.CENTER);
             blank.addView(message);
             scroll.addView(blank);
             addView(scroll,new LayoutParams(MATCH,0,1));
         } else addView(grid,new LayoutParams(MATCH,0,1));
+    }
+
+    ShelfView recolor() {
+        if (colors==AppColors.of(getContext())) return this;
+        ShelfView replacement=factory.build();
+        if (pager!=null) pager.bind(replacement);
+        replacement.grid.setSelection(grid.getFirstVisiblePosition());
+        return replacement;
+    }
+
+    void homeTools(Runnable stats,Runnable theme) {
+        toolbar.addView(tool(LoginSymbol.STATS,"Статистика чтения",stats),dp(48),dp(48));
+        toolbar.addView(tool(LoginSymbol.THEME,"Тема приложения",theme),dp(48),dp(48));
+    }
+
+    private ImageButton tool(int symbol,String description,Runnable run) {
+        ImageButton button=new ImageButton(getContext());
+        button.setContentDescription(description);
+        button.setBackground(surface(0,0x55ffffff,24,0));
+        button.setImageDrawable(new LoginSymbol(symbol,dp(23),Color.WHITE));
+        button.setOnClickListener(v -> run.run());
+        return button;
     }
 
     private GridView makeGrid(List<Entry> rows) {
@@ -145,11 +175,11 @@ final class ShelfView extends LinearLayout {
             setLayoutParams(new AbsListView.LayoutParams(MATCH,height));
             setOrientation(VERTICAL);
             setGravity(Gravity.CENTER);
-            setBackground(surface(0xfffffefa,0xffdaeee7,12,0xffe6e2d9));
+            setBackground(surface(colors.card,colors.pressed,12,colors.border));
             setPadding(dp(4),0,dp(4),0);
             icon=new ImageView(getContext());
             addView(icon,dp(22),dp(22));
-            label=text("",13,TEAL,false);
+            label=text("",13,colors.accent,false);
             normal=label.getTextSize();
             label.setMaxLines(1);
             label.setGravity(Gravity.CENTER);
@@ -160,7 +190,7 @@ final class ShelfView extends LinearLayout {
 
         void bind(Entry e) {
             setContentDescription(e.name);
-            icon.setImageDrawable(new LoginSymbol(e.symbol,dp(22),TEAL));
+            icon.setImageDrawable(new LoginSymbol(e.symbol,dp(22),colors.accent));
             label.setText(e.symbol==LoginSymbol.DOWNLOAD ? "Скачанные" :
                     e.symbol==LoginSymbol.LOGOUT ? "Выйти" : e.name);
         }
@@ -182,7 +212,7 @@ final class ShelfView extends LinearLayout {
         grid.setNumColumns(rows.size());
         grid.setHorizontalSpacing(dp(7));
         grid.setPadding(dp(12),dp(10),dp(12),dp(4));
-        int height=dp(48)+text("",13,INK,false).getLineHeight();
+        int height=dp(48)+text("",13,colors.ink,false).getLineHeight();
         grid.setLayoutParams(new LayoutParams(MATCH,height+dp(14)));
         grid.setAdapter(new BaseAdapter() {
             @Override public int getCount() { return rows.size(); }
@@ -198,12 +228,12 @@ final class ShelfView extends LinearLayout {
         LinearLayout row=new LinearLayout(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(18),0,dp(12),0);
-        row.addView(text("Читаю сейчас",21,INK,true),new LayoutParams(0,WRAP,1));
-        reload=text("Обновить",14,TEAL,false);
+        row.addView(text("Читаю сейчас",21,colors.ink,true),new LayoutParams(0,WRAP,1));
+        reload=text("Обновить",14,colors.accent,false);
         reload.setGravity(Gravity.CENTER);
         reload.setMinHeight(dp(48));
         reload.setPadding(dp(8),0,dp(8),0);
-        reload.setBackground(surface(0,0xffdcece6,12,0));
+        reload.setBackground(surface(0,colors.pressed,12,0));
         reload.setOnClickListener(v -> refresh.run());
         row.addView(reload,WRAP,WRAP);
         addView(row,2,new LayoutParams(MATCH,WRAP));
@@ -211,7 +241,7 @@ final class ShelfView extends LinearLayout {
         reading=makeGrid(ongoing);
         reading.setPadding(dp(12),0,dp(12),dp(10));
         reading.setContentDescription("Читаю сейчас");
-        readingState=text("",15,MUTED,false);
+        readingState=text("",15,colors.muted,false);
         readingState.setGravity(Gravity.CENTER);
         readingState.setPadding(dp(22),0,dp(22),0);
         FrameLayout body=new FrameLayout(getContext());
@@ -236,14 +266,15 @@ final class ShelfView extends LinearLayout {
         if (reading!=null) {
             int height=MeasureSpec.getSize(hs);
             // Preserve a scrollable card on short landscape screens.
-            header.setVisibility(height<dp(410) ? GONE : VISIBLE);
+            title.setVisibility(height<dp(410) ? GONE : VISIBLE);
+            count.setVisibility(title.getVisibility());
             if (footerStatus!=null) footerStatus.setVisibility(height<dp(480) ? GONE : VISIBLE);
         }
         super.onMeasure(ws,hs);
     }
 
     void footer(String caption) {
-        TextView status=footerStatus=text(caption,13,MUTED,false);
+        TextView status=footerStatus=text(caption,13,colors.muted,false);
         status.setGravity(Gravity.CENTER);
         status.setPadding(dp(16),dp(6),dp(16),dp(12));
         addView(status,MATCH,WRAP);
@@ -251,12 +282,13 @@ final class ShelfView extends LinearLayout {
 
     void pages(int current,int total,Runnable previous,Runnable next) {
         if (total<=1) return;
+        pager=v -> v.pages(current,total,previous,next);
         LinearLayout row=new LinearLayout(getContext());
-        row.setBackgroundColor(0xfffffefa);
+        row.setBackgroundColor(colors.card);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14),dp(5),dp(14),dp(5));
-        TextView prev=control("Назад",LoginSymbol.BACK,TEAL,previous);
-        TextView more=control("Далее",LoginSymbol.ARROW,TEAL,next);
+        TextView prev=control("Назад",LoginSymbol.BACK,colors.accent,previous);
+        TextView more=control("Далее",LoginSymbol.ARROW,colors.accent,next);
         prev.setContentDescription("Предыдущая страница каталога");
         more.setContentDescription("Следующая страница каталога");
         prev.setEnabled(current>0);
@@ -265,7 +297,7 @@ final class ShelfView extends LinearLayout {
         more.setAlpha(more.isEnabled() ? 1f : .56f);
         prev.setPadding(dp(6),0,dp(6),0);
         more.setPadding(dp(6),0,dp(6),0);
-        TextView page=text((current+1)+" из "+total,14,INK,false);
+        TextView page=text((current+1)+" из "+total,14,colors.ink,false);
         page.setGravity(Gravity.CENTER);
         page.setContentDescription("Страница "+page.getText());
         row.addView(prev,WRAP,WRAP);
@@ -292,7 +324,7 @@ final class ShelfView extends LinearLayout {
         t.setFocusable(true);
         t.setContentDescription(name);
         t.setOnClickListener(v -> click.run());
-        t.setBackground(surface(0,0xffdcece6,12,0));
+        t.setBackground(surface(0,colors.pressed,12,0));
         LoginSymbol glyph=new LoginSymbol(icon,dp(19),color);
         boolean right=icon==LoginSymbol.ARROW;
         t.setCompoundDrawablesWithIntrinsicBounds(right ? null : glyph,null,right ? glyph : null,null);
@@ -322,19 +354,19 @@ final class ShelfView extends LinearLayout {
         Card(boolean book, boolean tracking) {
             super(ShelfView.this.getContext());
             setGravity(Gravity.CENTER_VERTICAL);
-            setBackground(surface(0xfffffefa,0xffdaeee7,15,0xffe6e2d9));
+            setBackground(surface(colors.card,colors.pressed,15,colors.border));
             setPadding(dp(13),dp(9),dp(12),dp(9));
             art=new ShelfArt(getContext());
             addView(art,dp(book ? 54 : 52),dp(book ? 72 : 52));
             LinearLayout words=new LinearLayout(getContext());
             words.setOrientation(VERTICAL);
             words.setPadding(dp(14),0,dp(6),0);
-            name=text("",17,INK,true);
+            name=text("",17,colors.ink,true);
             name.setMaxLines(2);
-            byline=text("",14,MUTED,false);
+            byline=text("",14,colors.muted,false);
             byline.setMaxLines(1);
             byline.setPadding(0,dp(4),0,0);
-            detail=text("",12,TEAL,false);
+            detail=text("",12,colors.accent,false);
             detail.setMaxLines(1);
             detail.setPadding(0,dp(5),0,0);
             words.addView(name,MATCH,WRAP);
@@ -345,15 +377,15 @@ final class ShelfView extends LinearLayout {
                 progress.setIndeterminate(false);
                 progress.setPadding(0,0,0,0);
                 progress.setMax(1000);
-                progress.setProgressDrawable(new ClipDrawable(box(TEAL,2,0),Gravity.LEFT,ClipDrawable.HORIZONTAL));
-                progress.setBackground(box(0xffdeebe5,2,0));
+                progress.setProgressDrawable(new ClipDrawable(box(colors.accent,2,0),Gravity.LEFT,ClipDrawable.HORIZONTAL));
+                progress.setBackground(box(colors.track,2,0));
                 LayoutParams rail=new LayoutParams(MATCH,dp(4));
                 rail.topMargin=dp(6);
                 words.addView(progress,rail);
             } else progress=null;
             addView(words,new LayoutParams(0,WRAP,1));
             ImageView more=new ImageView(getContext());
-            more.setImageDrawable(new LoginSymbol(LoginSymbol.NEXT,dp(18),0xff64827d));
+            more.setImageDrawable(new LoginSymbol(LoginSymbol.NEXT,dp(18),colors.muted));
             addView(more,dp(18),dp(20));
             int lines=2*name.getLineHeight()+byline.getLineHeight()+dp(24);
             if (book) lines+=detail.getLineHeight()+dp(5);

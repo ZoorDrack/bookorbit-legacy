@@ -26,6 +26,7 @@ final class ReaderPane extends FrameLayout {
         void scrolled(ScrollView source);
         void undo();
         void light(int value, boolean save);
+        default float windowLight() { return -1f; }
     }
 
     private static final int CREAM = 0xfffcf6e8;
@@ -491,7 +492,7 @@ final class ReaderPane extends FrameLayout {
     private final class ReadingScroll extends ScrollView {
         private float downX, downY;
         private boolean tap, single, atStart, atEnd, edgeCandidate, dimming;
-        private int lightStart, level;
+        private float lightY, lightValue;
         private final int slop;
 
         ReadingScroll(Context context) {
@@ -510,6 +511,12 @@ final class ReaderPane extends FrameLayout {
             if (action == MotionEvent.ACTION_DOWN) {
                 turn.reset();
                 edgeCandidate = style.edge && !open && x < dp(24);
+                if (edgeCandidate) {
+                    float override=actions.windowLight();
+                    lightValue=override>=0 ? override*100f :
+                            style.brightness>=0 ? style.brightness : ReaderStyle.systemLight(getContext());
+                    lightY=y;
+                }
                 downX = x;
                 downY = y;
                 single = tap = true;
@@ -524,7 +531,6 @@ final class ReaderPane extends FrameLayout {
                 edgeCandidate = false;
                 if (Math.abs(y-downY) > 1.5f * Math.abs(x-downX)) {
                     dimming = true;
-                    lightStart = style.brightness < 0 ? ReaderStyle.systemLight(getContext()) : style.brightness;
                     if (!paged) {
                         MotionEvent cancel = MotionEvent.obtain(event);
                         cancel.setAction(MotionEvent.ACTION_CANCEL);
@@ -534,16 +540,16 @@ final class ReaderPane extends FrameLayout {
                 }
             }
             if (dimming) {
-                if (!single || action == MotionEvent.ACTION_UP) {
-                    dimming = false;
-                    lightLevel.setVisibility(GONE);
-                    actions.light(single ? level : style.brightness, single);
-                } else {
-                    level = ReaderStyle.limitLight(lightStart + Math.round((downY-y)*120f/Math.max(1,getHeight())));
-                    actions.light(level, false);
+                // Accumulate deltas only. Reversing at either limit responds immediately.
+                if (single) {
+                    lightValue=Math.max(5f,Math.min(100f,lightValue+(lightY-y)*100f/Math.max(1,getHeight())));
+                    lightY=y;
+                    int level=Math.round(lightValue);
+                    actions.light(level,action==MotionEvent.ACTION_UP);
                     lightLevel.setText("Яркость  " + level + "%");
-                    lightLevel.setVisibility(VISIBLE);
-                }
+                } else actions.light(style.brightness,false);
+                dimming=single && action!=MotionEvent.ACTION_UP;
+                lightLevel.setVisibility(dimming ? VISIBLE : GONE);
                 return true;
             }
             if (action == MotionEvent.ACTION_UP && single && tap &&

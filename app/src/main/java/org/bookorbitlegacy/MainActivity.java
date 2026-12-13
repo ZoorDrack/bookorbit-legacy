@@ -71,6 +71,7 @@ public final class MainActivity extends Activity {
     public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("legacy", MODE_PRIVATE);
+        updateBackground();
         scope = prefs.getString("scope", "");
         busy=true;
         setContentView(new ProgressBar(this),new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.CENTER));
@@ -171,6 +172,61 @@ public final class MainActivity extends Activity {
     public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
         if (book != null && "reader".equals(screen)) renderAt(offset);
+        if (appColors!=AppColors.of(this)) refreshTheme();
+    }
+
+    private AppColors appColors;
+
+    private void updateBackground() {
+        appColors=AppColors.of(this);
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(appColors.paper));
+    }
+
+    private AlertDialog.Builder appDialog() {
+        return pane==null ? new AlertDialog.Builder(this,appColors.dialog()) : readerDialog();
+    }
+
+    private ProgressDialog progressDialog(String title) {
+        ProgressDialog dialog=new ProgressDialog(this,pane==null ? appColors.dialog() : readerDialogStyle());
+        dialog.setTitle("BookOrbit Legacy");
+        dialog.setMessage(title);
+        dialog.setIndeterminate(true);
+        dialog.setCancelable(false);
+        dialog.show();
+        return dialog;
+    }
+
+    private void chooseTheme() {
+        appDialog().setTitle("Тема приложения")
+                .setSingleChoiceItems(new String[]{"Системная","Светлая","Тёмная"},AppColors.choice(this),
+                        (d,index) -> {
+                            d.dismiss();
+                            prefs.edit().putInt(AppColors.KEY,index).apply();
+                            if (appColors!=AppColors.of(this)) refreshTheme();
+                        })
+                .setNegativeButton("Отмена",null).show();
+    }
+
+    private void refreshTheme() {
+        updateBackground();
+        if (pane!=null || root==null) return;
+        if ("home".equals(screen)) home();
+        else if ("statistics".equals(screen)) statistics();
+        else if (login!=null) {
+            String address=login.server.getText().toString(), name=login.username.getText().toString();
+            char[] secret=new char[login.password.length()];
+            login.password.getText().getChars(0,secret.length,secret,0);
+            loginScreen();
+            login.server.setText(address);
+            login.username.setText(name);
+            login.password.setText(secret,0,secret.length);
+            Arrays.fill(secret,(char)0);
+        } else restoreShelf();
+    }
+
+    private void restoreShelf() {
+        if (root instanceof ShelfView) root=((ShelfView)root).recolor();
+        setContentView(root);
     }
 
     private int dp(int n) {
@@ -234,7 +290,7 @@ public final class MainActivity extends Activity {
                 && ((Api.HttpError)e).path.endsWith("/serve")) {
             msg = "Сервер запретил и чтение, и скачивание (HTTP 403). Проверь доступ к книге и библиотеке.";
         } else if (api!=null && api.expired() && pane==null && login==null) {
-            new AlertDialog.Builder(this).setTitle("Нужно подтвердить вход")
+            appDialog().setTitle("Нужно подтвердить вход")
                     .setMessage("BookOrbit отклонил продление сеанса. Скачанные книги доступны на устройстве.")
                     .setPositiveButton("Войти", (d,w) -> loginScreen()).setNegativeButton("Позже",null).show();
             return;
@@ -242,7 +298,7 @@ public final class MainActivity extends Activity {
             msg = "Сервер отклонил вход. Проверь логин и пароль (HTTP 401).";
         }
         if (msg == null) msg = e.getClass().getSimpleName();
-        new AlertDialog.Builder(this).setTitle("Ошибка").setMessage(msg).setPositiveButton("OK", null).show();
+        appDialog().setTitle("Ошибка").setMessage(msg).setPositiveButton("OK", null).show();
     }
 
     private interface Job<T> {
@@ -258,7 +314,7 @@ public final class MainActivity extends Activity {
     private <T> void async(String title, Job<T> job, Result<T> result) {
         if (busy) return;
         busy = true;
-        ProgressDialog dialog = loading = ProgressDialog.show(this, "BookOrbit Legacy", title, true, false);
+        ProgressDialog dialog = loading = progressDialog(title);
         new Thread(() -> {
             try {
                 T v = job.run();
@@ -301,7 +357,8 @@ public final class MainActivity extends Activity {
         items.add(new ShelfView.Entry(LoginSymbol.DOWNLOAD, "Скачанные книги", "Чтение без сети", "", ready(this::offline)));
         items.add(new ShelfView.Entry(LoginSymbol.LOGOUT, "Выйти из аккаунта", prefs.getString("username",""), "", ready(this::confirmLogout)));
         ShelfView menu = new ShelfView(this, "Главное меню", api.base, null, null, "", 0, null, items, "");
-        menu.footer("BookOrbit Legacy 0.0.21" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
+        menu.homeTools(ready(this::statistics),ready(this::chooseTheme));
+        menu.footer("BookOrbit Legacy 0.0.22" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
         showShelf("home", menu);
         ReadingShelf.attach(menu,api,prefs,scope,(bookId,fileId,label) -> {
             if (busy || root!=menu || !"home".equals(screen)) return;
@@ -313,8 +370,18 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void statistics() {
+        if (api==null) return;
+        int days=root instanceof StatsView ? ((StatsView)root).days : 7;
+        reset("statistics");
+        StatsView view=new StatsView(this,days,this::home);
+        root=view;
+        setContentView(view);
+        view.load(api);
+    }
+
     private void confirmLogout() {
-        new AlertDialog.Builder(this).setTitle("Выйти из BookOrbit?")
+        appDialog().setTitle("Выйти из BookOrbit?")
                 .setMessage("Для доступа к книгам этого профиля потребуется снова войти. Скачанные файлы и закладки сохранятся.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Выйти",(d,w) -> {
                     if (sessions!=null) sessions.stop();
@@ -338,6 +405,7 @@ public final class MainActivity extends Activity {
         String status = sessions == null || sessions.count() == 0 ? "" : "Статистика чтения · " + sessions.status();
         login = new LoginView(this, prefs.getString("server",""), prefs.getString("username",""), api != null, status);
         root.addView(login, new LinearLayout.LayoutParams(-1,-1));
+        login.theme.setOnClickListener(v -> { if (!busy) chooseTheme(); });
         login.requestFocus();
         EditText server = login.server;
         EditText username = login.username;
@@ -377,7 +445,7 @@ public final class MainActivity extends Activity {
                 if (!saved) message("Не удалось защитить вход на устройстве. После завершения приложения потребуется войти снова.");
             });
             if (connection.base.startsWith("http://")) {
-                new AlertDialog.Builder(this).setTitle("Незашифрованный HTTP")
+                appDialog().setTitle("Незашифрованный HTTP")
                         .setMessage(connection.base + "\nЛогин и пароль передаются открыто. "
                                 + "Продолжить в доверенной локальной сети?")
                         .setNegativeButton("Отмена", null)
@@ -400,7 +468,7 @@ public final class MainActivity extends Activity {
             server.setText(address);
             hideKeyboard();
             async("Проверка HTTPS…", () -> new Api(address).checkHttps(),
-                    result -> new AlertDialog.Builder(this).setTitle("Проверка HTTPS")
+                    result -> appDialog().setTitle("Проверка HTTPS")
                             .setMessage(result).setPositiveButton("ОК", null).show());
         });
         login.other.setOnClickListener(v -> {
@@ -706,7 +774,7 @@ public final class MainActivity extends Activity {
         }
         Position remote = new Position(o.book, o.remote);
         if (prefs.contains(k) && saved != remote.offset) {
-            new AlertDialog.Builder(this).setTitle("Откуда продолжить?").setMessage(String.format(Locale.US, "Планшет %.2f%%\nСервер %s", percent(o.book, saved), remote.description())).setPositiveButton("Планшет", (d,w) -> openReader(o, saved)).setNegativeButton("Сервер", (d,w) -> openReader(o, remote.offset)).setNeutralButton("Отмена", null).show();
+            appDialog().setTitle("Откуда продолжить?").setMessage(String.format(Locale.US, "Планшет %.2f%%\nСервер %s", percent(o.book, saved), remote.description())).setPositiveButton("Планшет", (d,w) -> openReader(o, saved)).setNegativeButton("Сервер", (d,w) -> openReader(o, remote.offset)).setNeutralButton("Отмена", null).show();
         } else {
             openReader(o, remote.offset);
             if (remote.offset > 0) message("С сервера " + remote.description());
@@ -825,6 +893,7 @@ public final class MainActivity extends Activity {
         fullscreen();
         ReaderStyle.light(getWindow(), style.brightness);
         pane = new ReaderPane(this, current.name, style, mode(), new ReaderPane.Actions() {
+            @Override public float windowLight() { return getWindow().getAttributes().screenBrightness; }
             @Override public void light(int value, boolean save) {
                 ReaderStyle.light(getWindow(), value);
                 if (save) {
@@ -969,7 +1038,7 @@ public final class MainActivity extends Activity {
         saveLocal();
         if (sender != null && sender.flush()) {
             closing = busy = true;
-            loading = ProgressDialog.show(this, "BookOrbit Legacy", "Отправка позиции…", true, false);
+            loading = progressDialog("Отправка позиции…");
             return;
         }
         finishClosing();
@@ -997,11 +1066,15 @@ public final class MainActivity extends Activity {
         pane = null;
         ReaderStyle.light(getWindow(), -1);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-        if ("home".equals(screen)) home(); else setContentView(root);
+        if ("home".equals(screen)) home(); else restoreShelf();
+    }
+
+    private int readerDialogStyle() {
+        return style.theme==ReaderStyle.NIGHT ? AlertDialog.THEME_HOLO_DARK : AlertDialog.THEME_HOLO_LIGHT;
     }
 
     private AlertDialog.Builder readerDialog() {
-        return new AlertDialog.Builder(this, style.theme == ReaderStyle.NIGHT ? AlertDialog.THEME_HOLO_DARK : AlertDialog.THEME_HOLO_LIGHT);
+        return new AlertDialog.Builder(this,readerDialogStyle());
     }
 
     private void readerSettings() {
@@ -1382,7 +1455,7 @@ public final class MainActivity extends Activity {
             screen=previousScreen;
             previousShelf=null;
             previousScreen=null;
-            setContentView(root);
+            restoreShelf();
         } else if ("catalog".equals(screen)) {
             libraries();
         } else if (!"home".equals(screen) && !(login != null && api == null)) {

@@ -11,19 +11,20 @@ import android.widget.*;
 
 /** The same form stays mounted during rotation, split-screen and keyboard resize. */
 final class LoginView extends ViewGroup {
-    private static final int PAPER=0xfff6f3eb, INK=0xff13363a, TEAL=0xff08645f, MUTED=0xff627877;
+    final AppColors colors;
     private static final int MATCH=LayoutParams.MATCH_PARENT, WRAP=LayoutParams.WRAP_CONTENT;
     private final LoginLandscape lake;
     private final LinearLayout brand, panel, card;
     final EditText server, username, password;
     final Button enter, testHttps, other;
-    final ImageButton eye;
+    final ImageButton eye, theme;
     private int panelX, panelY, brandX, brandY;
     private boolean revealed;
 
     LoginView(Context context,String address,String user,boolean connected,String status) {
         super(context);
-        setBackgroundColor(PAPER);
+        colors=AppColors.of(context);
+        setBackgroundColor(colors.paper);
         setFocusableInTouchMode(true);
         lake=new LoginLandscape(context);
         addView(lake);
@@ -41,20 +42,25 @@ final class LoginView extends ViewGroup {
         edition.setPadding(dp(2),dp(1),0,0);
         wordmark.addView(edition);
         brand.addView(wordmark,WRAP,WRAP);
+        theme=new ImageButton(context);
+        theme.setContentDescription("Тема приложения");
+        theme.setBackground(highlight());
+        theme.setImageDrawable(new LoginSymbol(LoginSymbol.THEME,dp(22),Color.WHITE));
+        brand.addView(theme,dp(48),dp(48));
         addView(brand);
 
         panel=column();
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
         addView(panel);
         card=column();
-        card.setBackground(box(0xfffffefa,0xffe6e2d9,20));
+        card.setBackground(box(colors.card,colors.border,20));
         card.setPadding(dp(20),dp(20),dp(20),dp(20));
         panel.addView(card,MATCH,WRAP);
-        card.addView(title("Вход в библиотеку",23,INK));
+        card.addView(title("Вход в библиотеку",23,colors.ink));
 
         LinearLayout caption=new LinearLayout(context);
         caption.setGravity(Gravity.CENTER_VERTICAL);
-        TextView host=label("Сервер",14,INK);
+        TextView host=label("Сервер",14,colors.ink);
         caption.addView(host,new LinearLayout.LayoutParams(0,WRAP,1));
         testHttps=action("Проверить HTTPS",13);
         testHttps.setContentDescription("Проверить HTTPS без входа");
@@ -73,7 +79,7 @@ final class LoginView extends ViewGroup {
         enter=action("Войти",17);
         enter.setTypeface(Typeface.DEFAULT_BOLD);
         enter.setTextColor(Color.WHITE);
-        enter.setBackground(states(box(TEAL,0,12),box(0xff054943,0,12)));
+        enter.setBackground(states(box(0xff08645f,0,12),box(0xff054943,0,12)));
         enter.setCompoundDrawablesWithIntrinsicBounds(null,null,new LoginSymbol(LoginSymbol.ARROW,dp(21),Color.WHITE),null);
         enter.setPadding(dp(36),dp(10),dp(15),dp(10));
         enter.setMinHeight(dp(52));
@@ -94,14 +100,14 @@ final class LoginView extends ViewGroup {
 
         other=action(connected ? "Главное меню" : "Скачанные книги",15);
         other.setCompoundDrawablesWithIntrinsicBounds(new LoginSymbol(connected ? LoginSymbol.BACK : LoginSymbol.BOOK,
-                dp(20),TEAL),null,null,null);
+                dp(20),colors.accent),null,null,null);
         other.setCompoundDrawablePadding(dp(9));
         other.setPadding(dp(12),0,dp(12),0);
         LinearLayout.LayoutParams link=new LinearLayout.LayoutParams(WRAP,WRAP);
         link.topMargin=dp(6);
         panel.addView(other,link);
         if (!status.isEmpty()) {
-            TextView note=label(status,13,0xff526867);
+            TextView note=label(status,13,colors.muted);
             note.setGravity(Gravity.CENTER);
             panel.addView(note,MATCH,WRAP);
         }
@@ -128,7 +134,7 @@ final class LoginView extends ViewGroup {
         return v;
     }
     private TextView fieldLabel(String name) {
-        TextView v=label(name,14,INK);
+        TextView v=label(name,14,colors.ink);
         v.setPadding(0,dp(14),0,dp(7));
         card.addView(v);
         return v;
@@ -149,7 +155,7 @@ final class LoginView extends ViewGroup {
         return bg;
     }
     private StateListDrawable highlight() {
-        return states(new ColorDrawable(Color.TRANSPARENT),box(0x19086a61,0,10));
+        return states(new ColorDrawable(Color.TRANSPARENT),box(colors.pressed,0,10));
     }
     private Button action(String name,int size) {
         Button b=new Button(getContext());
@@ -157,7 +163,7 @@ final class LoginView extends ViewGroup {
         b.setAllCaps(false);
         b.setText(name);
         b.setTextSize(size);
-        b.setTextColor(TEAL);
+        b.setTextColor(colors.accent);
         b.setBackground(highlight());
         b.setMinWidth(0);
         b.setMinHeight(dp(48));
@@ -166,20 +172,21 @@ final class LoginView extends ViewGroup {
     }
     private EditText input(TextView caption,String hint,String value,int kind,int type) {
         FrameLayout line=new FrameLayout(getContext());
-        EditText e=new EditText(getContext());
+        EditText e=new EditText(new ContextThemeWrapper(getContext(),colors.dark ?
+                android.R.style.Theme_Holo : android.R.style.Theme_Holo_Light));
         e.setId(View.generateViewId());
         caption.setLabelFor(e.getId());
         e.setSaveEnabled(false);
         e.setSingleLine(true);
         e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|type);
         e.setImeOptions(EditorInfo.IME_ACTION_NEXT|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        e.setBackground(states(box(0xfffafbf8,0xffcbd6d1,11),box(0xffffffff,TEAL,11)));
+        e.setBackground(states(box(colors.field,colors.outline,11),box(colors.card,colors.accent,11)));
         e.setPadding(dp(13),dp(9),dp(kind==LoginSymbol.KEY ? 49 : 12),dp(9));
         e.setMinHeight(dp(49));
-        e.setCompoundDrawablesWithIntrinsicBounds(new LoginSymbol(kind,dp(20),MUTED),null,null,null);
+        e.setCompoundDrawablesWithIntrinsicBounds(new LoginSymbol(kind,dp(20),colors.muted),null,null,null);
         e.setCompoundDrawablePadding(dp(10));
         e.setTextSize(16);
-        e.setTextColor(INK); e.setHintTextColor(MUTED);
+        e.setTextColor(colors.ink); e.setHintTextColor(colors.muted);
         e.setHint(hint);
         e.setText(value);
         e.setSelection(e.length());
@@ -194,7 +201,7 @@ final class LoginView extends ViewGroup {
         password.setTransformationMethod(visible ? null : PasswordTransformationMethod.getInstance());
         password.setTypeface(Typeface.SANS_SERIF);
         password.setSelection(Math.max(0,position));
-        eye.setImageDrawable(new LoginSymbol(visible ? LoginSymbol.HIDE : LoginSymbol.SHOW,dp(22),TEAL));
+        eye.setImageDrawable(new LoginSymbol(visible ? LoginSymbol.HIDE : LoginSymbol.SHOW,dp(22),colors.accent));
         eye.setContentDescription(visible ? "Скрыть пароль" : "Показать пароль");
     }
 

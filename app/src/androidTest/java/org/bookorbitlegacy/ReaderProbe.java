@@ -442,7 +442,7 @@ final class ReaderProbe {
         for (int i=0;i<data.length();i+=1000)
             preview.append("\n").append(key).append("_PREVIEW ").append(data,i,Math.min(i+1000,data.length()));
         // Keep individual binder transactions small on API 19.
-        if (key.equals("READING") || key.equals("SHELVES") || key.equals("CATALOG") || key.equals("LOCAL")) {
+        if (key.equals("DARK") || key.equals("STATS") || key.equals("READING") || key.equals("SHELVES") || key.equals("CATALOG") || key.equals("LOCAL")) {
             android.os.Bundle part=new android.os.Bundle();
             part.putString(key,preview.toString());
             test.sendStatus(1,part);
@@ -861,7 +861,8 @@ final class ReaderProbe {
             AccessibilityNodeInfo window = test.getUiAutomation().getRootInActiveWindow();
             if (window != null) {
                 for (AccessibilityNodeInfo node : window.findAccessibilityNodeInfosByText(fragment)) {
-                    if (!"android.widget.TextView".contentEquals(node.getClassName())) continue;
+                    if (!"android.widget.TextView".contentEquals(node.getClassName())
+                            && !"android.widget.CheckedTextView".contentEquals(node.getClassName())) continue;
                     android.graphics.Rect bounds = new android.graphics.Rect();
                     node.getBoundsInScreen(bounds);
                     if (bounds.isEmpty()) continue;
@@ -1032,6 +1033,51 @@ final class ReaderProbe {
         view.layout(0,0,oldWidth,oldHeight);
     }
 
+    private boolean hasText(View node,String value) {
+        if (node instanceof TextView && value.contentEquals(((TextView)node).getText())) return true;
+        if (node instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)node;
+            for (int i=0;i<group.getChildCount();i++) if (hasText(group.getChildAt(i),value)) return true;
+        }
+        return false;
+    }
+
+    private void checkAppTools(SharedPreferences prefs) {
+        int bookTheme=ReaderStyle.read(prefs).theme;
+        await("app theme", () -> find(page(),"Тема приложения").performClick());
+        chooseRow("Тёмная");
+        await("dark home", () -> {
+            ShelfView home=shelf("Главное меню",3);
+            if (home==null || !home.colors.dark || home.reading.getChildCount()==0) return false;
+            if (ReaderStyle.read(prefs).theme!=bookTheme) throw new AssertionError("Reader theme changed");
+            capture(report,home,360,"DARK");
+            return find(home,"Статистика чтения").performClick();
+        });
+        await("reading statistics", () -> {
+            if (!(page() instanceof StatsView)) return false;
+            StatsView view=(StatsView)page();
+            if (!view.loaded || view.getWidth()==0 || view.isLayoutRequested()) return false;
+            if (!view.colors.dark || !hasText(view,"2 ч 20 мин") || !hasText(view,"12"))
+                throw new AssertionError("Wrong weekly totals");
+            capture(report,view,360,"STATS");
+            find(view,"30 дней").performClick();
+            if (!hasText(view,"3 ч 20 мин")) throw new AssertionError("Monthly total");
+            find(view,"365 дней").performClick();
+            if (!hasText(view,"3 ч 50 мин")) throw new AssertionError("Yearly total");
+            activity.onBackPressed();
+            return true;
+        });
+        await("restore theme", () -> {
+            ShelfView home=shelf("Главное меню",3);
+            return home!=null && home.getWidth()>0 && find(home,"Тема приложения").performClick();
+        });
+        chooseRow("Светлая");
+        await("light home", () -> {
+            ShelfView home=shelf("Главное меню",3);
+            return home!=null && !home.colors.dark && home.grid.getChildCount()==3;
+        });
+    }
+
     private void browseShelves() {
         await("server libraries", () -> {
             ShelfView libraries=shelf("Библиотеки",6);
@@ -1195,6 +1241,7 @@ final class ReaderProbe {
             capture(report,menu,360,"HOME");
             return true;
         });
+        checkAppTools(prefs);
         selectFirst("main libraries");
         browseShelves();
         await("reader after login", () -> {
@@ -1224,6 +1271,7 @@ final class ReaderProbe {
             if (!(page() instanceof ReaderPane) || page()==pane || !prefs.getBoolean("edge",false)) return false;
             ReaderPane updated = (ReaderPane)page();
             if (updated.text.length()==0) return false;
+            if (AppColors.of(activity).dark) throw new AssertionError("Book changed app colors");
             if (updated.getKeepScreenOn()) throw new AssertionError("Screen option ignored");
             if (updated.text.getCurrentTextColor()!=0xffd8d8d8
                     || !updated.text.getText().toString().equals(pane.text.getText().toString()))
@@ -1233,13 +1281,12 @@ final class ReaderProbe {
         });
         await("edge brightness", () -> {
             String before = pane.text.getText().toString();
-            long now = SystemClock.uptimeMillis();
-            for (int i=0; i<3; i++) {
-                MotionEvent e = MotionEvent.obtain(now,now+30*i,i==0 ? MotionEvent.ACTION_DOWN :
-                        i==1 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_UP, 12f, pane.getHeight()*(.65f-i*.2f),0);
-                pane.dispatchTouchEvent(e);
-                e.recycle();
-            }
+            ReaderStyle.light(activity.getWindow(),40);
+            edgeDrag(.85f,.75f,.70f,false,55);
+            edgeDrag(.32f,.22f,.17f,false,70);
+            edgeDrag(.15f,.25f,.30f,false,55);
+            edgeDrag(.82f,.42f,.42f,true,55);
+            edgeDrag(.91f,.20f,.30f,false,90);
             if (activity.getWindow().getAttributes().screenBrightness <= 0
                     || !before.equals(pane.text.getText().toString())) throw new AssertionError("Unexpected page turn");
             activity.onBackPressed();
@@ -1247,5 +1294,20 @@ final class ReaderProbe {
                 throw new AssertionError("Reader brightness was not reset");
             return true;
         });
+    }
+
+    private void edgeDrag(float start,float middle,float end,boolean cancel,int expected) {
+        long now=SystemClock.uptimeMillis();
+        int i=0;
+        for (float y : new float[]{start,middle,end}) {
+            int action=i==0 ? MotionEvent.ACTION_DOWN : i==1 ? MotionEvent.ACTION_MOVE :
+                    cancel ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP;
+            MotionEvent event=MotionEvent.obtain(now,now+30*i++,action,12f,pane.scroll.getHeight()*y,0);
+            pane.dispatchTouchEvent(event);
+            event.recycle();
+        }
+        int actual=Math.round(activity.getWindow().getAttributes().screenBrightness*100);
+        if (actual!=expected || activity.getSharedPreferences("legacy",Context.MODE_PRIVATE)
+                .getInt("brightness",-1)!=expected) throw new AssertionError("Edge light "+actual+" vs "+expected);
     }
 }

@@ -157,6 +157,15 @@ final class Api {
         return object(call("POST", "libraries/" + id + "/books", q, true, true));
     }
 
+    JSONObject bookTotals() throws Exception {
+        return object(call("GET","user-statistics/summary",null,true,true));
+    }
+
+    JSONArray dailyReading() throws Exception {
+        // The server starts at UTC midnight. Include a spare day for the tablet's local date.
+        return new JSONArray(string(call("GET","user-statistics/daily-reading?days=366",null,true,true)));
+    }
+
     JSONArray continueReading() throws Exception {
         return object(call("GET", "dashboard/scrollers/continue-reading?limit=50", null, true, true))
                 .getJSONArray("books");
