@@ -38,6 +38,8 @@ public final class MainActivity extends Activity {
     private ReaderPane pane;
     private String readerOrigin;
     private int returnOffset = -1;
+    private ReaderNavigation navigation;
+    private String positionKey;
     private ReaderStyle style;
     private PageFlow pages;
     private AutoSender sender;
@@ -292,7 +294,7 @@ public final class MainActivity extends Activity {
         text = null;
         pane = null;
         reset("home");
-        heading("BookOrbit Legacy 0.0.10");
+        heading("BookOrbit Legacy 0.0.11");
         info(api == null ? "Сервер не подключён. Скачанные книги доступны без сети." : "Подключено: " + api.base);
         addButton(api == null ? "Подключиться к BookOrbit" : "Библиотеки", () -> {
             if (api == null) loginScreen(); else libraries();
@@ -599,8 +601,8 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseInitial(Opened o) {
-        String k = key(o.record.fileId, "offset");
-        int saved = prefs.getInt(k, 0);
+        String k = positionKey(o);
+        int saved = Navigation.boundary(o.book.text, prefs.getInt(k, 0));
         if (o.warning != null) message("Позиция сервера недоступна. Используется место на планшете.");
         if (o.remote == null) {
             openReader(o, saved);
@@ -624,13 +626,35 @@ public final class MainActivity extends Activity {
         return (int)Math.round(Math.max(0, Math.min(100, p)) * b.text.length() / 100.0);
     }
 
+    // Keep pre-0.0.11 offsets under the original key, tied to the first text
+    // seen after updating. A replacement under the same fileId gets its own key.
+    private String positionKey(Opened o) {
+        String first = prefs.getString(key(o.record.fileId, "firstText"), o.book.revision);
+        return key(o.record.fileId, first.equals(o.book.revision) ? "offset" : "offset_" + o.book.revision);
+    }
+
     private void openReader(Opened o, int at) {
         readerOrigin = screen;
-        returnOffset = -1;
         style = ReaderStyle.read(prefs);
         current = o.record;
         if (current.onlineOnly) message("Книга открыта для чтения. Скачивание недоступно (HTTP 403).");
         book = o.book;
+        positionKey = positionKey(o);
+        String first = key(current.fileId, "firstText");
+        if (!prefs.contains(first)) prefs.edit().putString(first, book.revision).apply();
+        navigation = new ReaderNavigation(book, prefs, key(current.fileId, "marks"), new ReaderNavigation.Actions() {
+            @Override public AlertDialog.Builder dialog() { return readerDialog(); }
+            @Override public void go(int target, int length) {
+                if (book == o.book) jump(target, length);
+            }
+            @Override public void find(String query, int from) {
+                Fb2 source = o.book;
+                async("Поиск по книге…", () -> Navigation.find(source.text, query, from), hits -> {
+                    if (book == source && navigation != null) navigation.results(query, hits);
+                });
+            }
+        });
+        returnOffset = navigation.previous();
         offset = clamp(at);
         autoStatus = current.syncWarning;
         if (current.session != null) {
@@ -645,7 +669,7 @@ public final class MainActivity extends Activity {
     }
 
     private int clamp(int at) {
-        return Math.max(0, Math.min(book.text.length(), at));
+        return Navigation.boundary(book.text, at);
     }
 
     private void fullscreen() {
@@ -705,7 +729,10 @@ public final class MainActivity extends Activity {
                 }
             }
             @Override public void leave() { closeBook(); }
-            @Override public void contents() { toc(); }
+            @Override public void contents() { navigation.contents(offset); }
+            @Override public void bookmarks() { navigation.bookmarks(offset); }
+            @Override public void search() { navigation.search(); }
+            @Override public void seek(int target) { jump(target); }
             @Override public void appearance() { readerSettings(); }
             @Override public void sync() { comparePositions(); }
             @Override public void move(int direction) { moveWindow(direction); }
@@ -721,6 +748,7 @@ public final class MainActivity extends Activity {
                 if (returnOffset >= 0 && !restoring) {
                     int target = returnOffset;
                     returnOffset = -1;
+                    navigation.select(0, 0);
                     if (sender != null) sender.cancelPending();
                     pane.panels(false);
                     renderAt(target);
@@ -794,6 +822,7 @@ public final class MainActivity extends Activity {
         renderId++;
         pages = null;
         screen = readerOrigin;
+        navigation = null;
         current = null;
         book = null;
         scroll = null;
@@ -817,12 +846,15 @@ public final class MainActivity extends Activity {
         }).show();
     }
 
-    private void jump(int at) {
+    private void jump(int at) { jump(at, 0); }
+
+    private void jump(int at, int highlightLength) {
         if (pane == null || restoring) return;
+        at = clamp(at);
         pane.panels(false);
-        if (offset == at) return;
+        navigation.select(at, highlightLength);
         if (sender != null) sender.cancelPending();
-        returnOffset = offset;
+        if (offset != at) returnOffset = offset;
         renderAt(at);
     }
 
@@ -861,7 +893,7 @@ public final class MainActivity extends Activity {
 
     private void showPage() {
         offset = pages.start();
-        text.setText(pages.displayed());
+        text.setText(navigation.highlight(pages.displayed(), offset, style.theme == ReaderStyle.NIGHT));
         scroll.scrollTo(0, 0);
         persistOffset();
         updateIndicator();
@@ -908,7 +940,8 @@ public final class MainActivity extends Activity {
         final int wanted = offset;
         final ScrollView active = scroll;
         final TextView tv = text;
-        tv.setText(ReaderStyle.format(book.text, chunkStart, chunkEnd, dp(style.indent)));
+        tv.setText(navigation.highlight(ReaderStyle.format(book.text, chunkStart, chunkEnd, dp(style.indent)),
+                chunkStart, style.theme == ReaderStyle.NIGHT));
         updateIndicator();
         if (!tail) persistOffset();
         // A posted callback can run before the TextView has been measured on KitKat.
@@ -949,22 +982,15 @@ public final class MainActivity extends Activity {
     }
 
     private void persistOffset() {
-        if (current != null && book != null) prefs.edit().putInt(key(current.fileId, "offset"), offset).apply();
+        if (current == null || book == null || navigation == null) return;
+        SharedPreferences.Editor editor = prefs.edit().putInt(positionKey, offset);
+        navigation.saveHistory(editor, returnOffset);
+        editor.apply();
     }
 
     private void saveLocal() {
         if (!"reader".equals(screen) || book == null || current == null) return;
         persistOffset();
-    }
-
-    private void toc() {
-        if (book.chapters.isEmpty()) {
-            message("Оглавление не найдено");
-            return;
-        }
-        String[] titles = new String[book.chapters.size()];
-        for (int i = 0; i < titles.length; i++) titles[i] = book.chapters.get(i).title;
-        readerDialog().setTitle("Оглавление").setItems(titles, (d,i) -> jump(book.chapters.get(i).offset)).setNegativeButton("Закрыть", null).show();
     }
 
     private void push() {

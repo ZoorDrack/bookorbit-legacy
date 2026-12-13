@@ -13,19 +13,24 @@ final class Fb2 {
 
     static final class Chapter {
         final String title;
-        final int offset;
+        final int offset, level;
         Chapter(String title, int offset) {
+            this(title, offset, 0);
+        }
+        Chapter(String title, int offset, int level) {
+            this.level = level;
             this.title = title;
             this.offset = offset;
         }
     }
 
-    final String text;
+    final String text, revision;
     final List<Chapter> chapters;
     final Fb2Positions positions;
 
     private Fb2(String text, List<Chapter> chapters, Fb2Positions positions) {
         this.text = text;
+        this.revision = Navigation.revision(text);
         this.chapters = chapters;
         this.positions = positions;
     }
@@ -46,6 +51,7 @@ final class Fb2 {
         List<Chapter> chapters = new ArrayList<>();
         Fb2Positions positions = new Fb2Positions();
         int body = -1, title = -1, titleOffset = 0, paragraph = -1;
+        int sections = 0, level = 0;
         boolean hasText = false, complete = false;
         StringBuilder titleText = new StringBuilder();
         for (int event = p.getEventType(); event != XmlPullParser.END_DOCUMENT; event = p.nextToken()) {
@@ -60,7 +66,9 @@ final class Fb2 {
                     continue;
                 }
                 if (body < 0) continue;
+                if ("section".equals(tag)) sections++;
                 if ("title".equals(tag) && title < 0) {
+                    level = Math.max(0, sections - 1);
                     newline(text);
                     title = depth;
                     titleOffset = text.length();
@@ -89,6 +97,7 @@ final class Fb2 {
                     }
                 }
             } else if (event == XmlPullParser.END_TAG && body >= 0) {
+                if ("section".equals(p.getName())) sections--;
                 positions.endTag(depth, text.length());
                 if (depth == paragraph) {
                     newline(text);
@@ -97,7 +106,7 @@ final class Fb2 {
                 }
                 if (depth == title) {
                     String name = titleText.toString().trim();
-                    if (!name.isEmpty() && chapters.size() < 3000) chapters.add(new Chapter(name, titleOffset));
+                    if (!name.isEmpty() && chapters.size() < 3000) chapters.add(new Chapter(name, titleOffset, level));
                     title = -1;
                     newline(text);
                 }

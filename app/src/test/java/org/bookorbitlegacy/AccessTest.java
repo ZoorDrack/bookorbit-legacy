@@ -32,6 +32,12 @@ public class AccessTest {
         Api.Reading result = api.openFb2(42, file, new KXmlParser());
         assertTrue(result.onlineOnly);
         assertEquals("Первая строка", result.book.text.trim());
+        int hit = Navigation.find(result.book.text,"СтРоКа",0).get(0);
+        assertTrue(Navigation.context(result.book.text,hit,6).contains("Первая строка"));
+        server.enqueue(new MockResponse().setResponseCode(403));
+        server.enqueue(new MockResponse().setBody(XML.replace("Первая", "Другая")));
+        Api.Reading replaced = api.openFb2(42, file, new KXmlParser());
+        assertNotEquals(result.book.revision,replaced.book.revision);
         assertEquals(0, cache.getRoot().list().length);
         assertEquals("/api/v1/books/files/42/download", server.takeRequest().getPath());
         RecordedRequest inline = server.takeRequest();
@@ -62,7 +68,9 @@ public class AccessTest {
         server.enqueue(new MockResponse().setBody(XML));
         assertFalse(api.openFb2(42, file, new KXmlParser()).onlineOnly);
         assertTrue(file.isFile());
-        assertEquals("Первая строка", api.openFb2(42, file, new KXmlParser()).book.text.trim());
+        Fb2 reopened = api.openFb2(42, file, new KXmlParser()).book;
+        assertEquals("Первая строка", reopened.text.trim());
+        assertEquals(7, (int)Navigation.find(reopened.text,"строка",0).get(0));
         assertEquals(2, server.getRequestCount());
         assertEquals(Arrays.asList("42.fb2"), Arrays.asList(cache.getRoot().list()));
     }

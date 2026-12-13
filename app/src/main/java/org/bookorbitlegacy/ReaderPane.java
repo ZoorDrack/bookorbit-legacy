@@ -14,6 +14,9 @@ final class ReaderPane extends FrameLayout {
     interface Actions {
         void leave();
         void contents();
+        void bookmarks();
+        void search();
+        void seek(int at);
         void appearance();
         void sync();
         void move(int direction);
@@ -29,6 +32,10 @@ final class ReaderPane extends FrameLayout {
     private final TextView chapter, percent, caption, status;
     private final View previous, next, backtrack, progress;
     private final Actions actions;
+    private final SeekBar position;
+    private Fb2 opened;
+    private int anchor;
+    private boolean tracking, cancelled;
     private boolean open, paged, mirror;
     private final ReaderStyle style;
     private final TextView lightLevel;
@@ -76,6 +83,8 @@ final class ReaderPane extends FrameLayout {
         subtitle.setText(mode);
         heading.addView(subtitle);
         top.addView(heading, fill());
+        top.addView(icon(SEARCH, "Поиск по книге", actions::search), square());
+        top.addView(icon(MARK, "Закладки", actions::bookmarks), square());
         top.addView(icon(TOC, "Оглавление", actions::contents), square());
         top.addView(command("Аа", 21, "Оформление", actions::appearance), square());
         addView(top, new LayoutParams(-1, dp(56), Gravity.TOP));
@@ -99,6 +108,33 @@ final class ReaderPane extends FrameLayout {
         LinearLayout.LayoutParams rail = new LinearLayout.LayoutParams(-1, dp(3));
         rail.setMargins(dp(16), 0, dp(16), dp(3));
         bottom.addView(track, rail);
+        position = new SeekBar(context) {
+            @Override public boolean onTouchEvent(MotionEvent event) {
+                cancelled = event.getActionMasked() == MotionEvent.ACTION_CANCEL;
+                return super.onTouchEvent(event);
+            }
+        };
+        position.setContentDescription("Переход по книге");
+        position.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar bar) { tracking = true; }
+
+            @Override public void onProgressChanged(SeekBar bar, int value, boolean user) {
+                if (!user || opened == null) return;
+                int at = Navigation.boundary(opened.text, value);
+                if (tracking) preview(at);
+                else actions.seek(at); // Keyboard or accessibility action.
+            }
+
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                if (!tracking) return;
+                tracking = false;
+                int at = Navigation.boundary(opened.text, bar.getProgress());
+                preview(anchor);
+                bar.setProgress(anchor);
+                if (!cancelled) actions.seek(at);
+            }
+        });
+        bottom.addView(position, new LinearLayout.LayoutParams(-1, dp(48)));
         LinearLayout nav = row();
         previous = icon(PREVIOUS, "К предыдущему фрагменту", () -> actions.move(-1));
         next = icon(NEXT, "К следующему фрагменту", () -> actions.move(1));
@@ -134,17 +170,33 @@ final class ReaderPane extends FrameLayout {
     }
 
     void update(Fb2 book, int at, String mode, boolean hasPrevious, boolean canUndo) {
-        int i = ReadingPlace.chapter(book.chapters, at);
-        String label = i >= 0 ? book.chapters.get(i).title : "Начало книги";
-        String value = String.format(Locale.US, "%.2f%%", 100.0 * at / book.text.length());
-        chapter.setText(label);
-        percent.setText("  " + value + " · " + mode);
-        caption.setText(label);
-        status.setText("  " + value);
-        progress.setScaleX(ReadingPlace.chapterProgress(book.chapters, at, book.text.length()) / 1000f);
+        opened = book;
+        anchor = at;
+        chapter.setText(heading(at));
+        percent.setText("  " + percentage(at) + " · " + mode);
+        if (!tracking) {
+            position.setMax(book.text.length());
+            position.setProgress(at);
+            preview(at);
+        }
         enable(previous, hasPrevious);
         enable(next, at < book.text.length());
         enable(backtrack, canUndo);
+    }
+
+    private String heading(int at) {
+        int i = ReadingPlace.chapter(opened.chapters, at);
+        return i >= 0 ? opened.chapters.get(i).title : "Начало книги";
+    }
+
+    private String percentage(int at) {
+        return String.format(Locale.US, "%.2f%%", 100.0 * at / opened.text.length());
+    }
+
+    private void preview(int at) {
+        caption.setText(heading(at));
+        status.setText("  " + percentage(at));
+        progress.setScaleX(ReadingPlace.chapterProgress(opened.chapters, at, opened.text.length()) / 1000f);
     }
 
     private void enable(View button, boolean enabled) {
@@ -212,7 +264,7 @@ final class ReaderPane extends FrameLayout {
         button.setOnClickListener(v -> run.run());
     }
 
-    private static final int BACK = 0, TOC = 1, PREVIOUS = 2, NEXT = 3, UNDO = 4;
+    private static final int BACK = 0, TOC = 1, PREVIOUS = 2, NEXT = 3, UNDO = 4, MARK = 5, SEARCH = 6;
     private View icon(final int kind, String description, Runnable run) {
         final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
         pen.setStyle(Paint.Style.STROKE);
@@ -225,7 +277,16 @@ final class ReaderPane extends FrameLayout {
                 canvas.translate(getWidth() / 2f, getHeight() / 2f);
                 float unit = getResources().getDisplayMetrics().density;
                 canvas.scale(unit, unit);
-                if (kind == TOC) {
+                if (kind == SEARCH) {
+                    canvas.drawCircle(-2, -2, 7, pen);
+                    canvas.drawLine(3, 3, 10, 10, pen);
+                } else if (kind == MARK) {
+                    canvas.drawLine(-7, -10, 7, -10, pen);
+                    canvas.drawLine(-7, -10, -7, 10, pen);
+                    canvas.drawLine(7, -10, 7, 10, pen);
+                    canvas.drawLine(-7, 10, 0, 5, pen);
+                    canvas.drawLine(7, 10, 0, 5, pen);
+                } else if (kind == TOC) {
                     for (int y = -6; y <= 6; y += 6) {
                         canvas.drawPoint(-9, y, pen);
                         canvas.drawLine(-4, y, 9, y, pen);

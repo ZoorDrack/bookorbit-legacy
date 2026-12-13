@@ -96,6 +96,9 @@ final class ReaderProbe {
                     public void leave() {}
                     public void light(int value, boolean save) {}
                     public void contents() {}
+                    public void bookmarks() {}
+                    public void search() {}
+                    public void seek(int at) {}
                     public void appearance() {}
                     public void sync() {}
                     public void move(int direction) {}
@@ -111,7 +114,8 @@ final class ReaderProbe {
         layout(target,width,height);
         if (viewport != target.scroll.getHeight() || firstLine(target) != before)
             throw new AssertionError("Opening controls moved the text");
-        for (String label : new String[]{"К списку книг", "Оглавление", "Оформление", "К предыдущему фрагменту",
+        for (String label : new String[]{"К списку книг", "Поиск по книге", "Закладки", "Переход по книге",
+                "Оглавление", "Оформление", "К предыдущему фрагменту",
                 "Вернуться к прежнему месту", "Синхронизация", "К следующему фрагменту"}) {
             View button = find(target, label);
             android.graphics.Rect area = new android.graphics.Rect(0,0,button.getWidth(),button.getHeight());
@@ -291,10 +295,109 @@ final class ReaderProbe {
                 && pane.text.length()>0 && fixture.text.startsWith(pane.text.getText().toString(),start));
         test.waitForIdleSync();
         checkResize(prefs, start);
+        checkNavigation(prefs, start);
         // Keep the real offline reader in the foreground past BookOrbit's minimum.
         SystemClock.sleep(11000);
         checkLogin(prefs);
         test.runOnMainSync(() -> activity.finish());
+    }
+
+    private void seek(SeekBar bar, boolean cancel, SharedPreferences prefs, int start) {
+        long now = SystemClock.uptimeMillis();
+        for (int step=0; step<3; step++) {
+            int action = step==0 ? MotionEvent.ACTION_DOWN : step==1 ? MotionEvent.ACTION_MOVE
+                    : cancel ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP;
+            MotionEvent event = MotionEvent.obtain(now,now+step*30,action,
+                    bar.getWidth()*(step==0 ? .25f : .65f), bar.getHeight()/2f,0);
+            bar.dispatchTouchEvent(event);
+            event.recycle();
+            if ((step < 2 || cancel) && (prefs.getInt(POSITION,-1)!=start || !pane.isOpen()))
+                throw new AssertionError("Preview changed the book");
+        }
+    }
+
+    private void readerCommand(String name) {
+        await(name, () -> {
+            if (!activity.hasWindowFocus()) return false;
+            if (!pane.isOpen()) tap();
+            View control = find(pane,name);
+            return control != null && control.isEnabled() && control.performClick();
+        });
+        test.waitForIdleSync();
+    }
+
+    private void chooseRow(String fragment) {
+        long end = SystemClock.uptimeMillis()+6000;
+        while (SystemClock.uptimeMillis()<end) {
+            AccessibilityNodeInfo window = test.getUiAutomation().getRootInActiveWindow();
+            if (window != null) {
+                for (AccessibilityNodeInfo node : window.findAccessibilityNodeInfosByText(fragment)) {
+                    if (!"android.widget.TextView".contentEquals(node.getClassName())) continue;
+                    android.graphics.Rect bounds = new android.graphics.Rect();
+                    node.getBoundsInScreen(bounds);
+                    if (bounds.isEmpty()) continue;
+                    long now = SystemClock.uptimeMillis();
+                    for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                        MotionEvent e = MotionEvent.obtain(now,now,action,bounds.centerX(),bounds.centerY(),0);
+                        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                        test.sendPointerSync(e);
+                        e.recycle();
+                    }
+                    return;
+                }
+            }
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("Missing row: " + fragment);
+    }
+
+    private void checkNavigation(SharedPreferences prefs, int start) {
+        readerCommand("Закладки");
+        dialogButton("Добавить здесь");
+        dialogButton("Сохранить");
+        String key = "demo_42_marks_" + fixture.revision;
+        await("bookmark saved", () -> prefs.getStringSet(key,java.util.Collections.<String>emptySet())
+                .contains(start + ":") && activity.hasWindowFocus());
+        await("drag and cancel", () -> {
+            SeekBar bar = (SeekBar)find(pane,"Переход по книге");
+            if (bar.getWidth()==0) return false;
+            seek(bar,true,prefs,start);
+            if (bar.getProgress()!=start) throw new AssertionError("Slider did not reset");
+            seek(bar,false,prefs,start);
+            return true;
+        });
+        await("release slider", () -> !pane.isOpen() && prefs.getInt(POSITION,-1)>fixture.text.length()/2
+                && prefs.getInt(key + "_return",-1)==start);
+        test.waitForIdleSync();
+        test.runOnMainSync(() -> activity.onBackPressed());
+        selectFirst("reopen after seek");
+        await("reopened at destination", () -> {
+            if (!(page() instanceof ReaderPane)) return false;
+            pane = (ReaderPane)page();
+            return pane.text.length()>0 && prefs.getInt(POSITION,-1)>fixture.text.length()/2;
+        });
+        readerCommand("Вернуться к прежнему месту");
+        await("persistent undo", () -> prefs.getInt(POSITION,-1)==start && !prefs.contains(key + "_return"));
+        readerCommand("Оглавление");
+        chooseRow("Глава 2");
+        await("chapter jump", () -> prefs.getInt(POSITION,-1)==fixture.chapters.get(1).offset);
+        readerCommand("Закладки");
+        chooseRow("Глава 1");
+        dialogButton("Перейти");
+        await("bookmark jump", () -> prefs.getInt(POSITION,-1)==start);
+        readerCommand("Поиск по книге");
+        test.sendKeyDownUpSync(KeyEvent.KEYCODE_0);
+        test.sendKeyDownUpSync(KeyEvent.KEYCODE_1);
+        dialogButton("Найти");
+        chooseRow("Глава 1");
+        await("search jump", () -> {
+            if (prefs.getInt(POSITION,-1)!=fixture.text.indexOf("01")) return false;
+            CharSequence shown = pane.text.getText();
+            return shown instanceof android.text.Spanned && ((android.text.Spanned)shown)
+                    .getSpans(0,2,android.text.style.BackgroundColorSpan.class).length==1;
+        });
+        readerCommand("Вернуться к прежнему месту");
+        await("undo search", () -> !pane.isOpen() && prefs.getInt(POSITION,-1)==start);
     }
 
     private void checkResize(SharedPreferences prefs, int start) {
