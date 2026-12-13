@@ -894,6 +894,24 @@ final class ReaderProbe {
             ShelfView first=shelf("Домашняя библиотека",50);
             if (first==null) return false;
             tabletCatalog(first);
+            first.grid.setSelection(17);
+            return true;
+        });
+        int[] row={0};
+        await("scrolled catalog", () -> {
+            ShelfView first=shelf("Домашняя библиотека",50);
+            if (first==null || first.grid.getFirstVisiblePosition()<1) return false;
+            row[0]=first.grid.getFirstVisiblePosition();
+            return find(first,"Скачанные").performClick();
+        });
+        await("back from downloads", () -> {
+            if (shelf("Скачанные книги",0)==null) return false;
+            activity.onBackPressed();
+            return true;
+        });
+        await("catalog kept scroll", () -> {
+            ShelfView first=shelf("Домашняя библиотека",50);
+            if (first==null || first.grid.getFirstVisiblePosition()!=row[0]) return false;
             return find(first,"Следующая страница каталога").performClick();
         });
         ShelfView[] second=new ShelfView[1];

@@ -44,7 +44,7 @@ final class ShelfView extends LinearLayout {
                 super.onMeasure(ws,MeasureSpec.makeMeasureSpec(heading.getMeasuredHeight(),MeasureSpec.EXACTLY));
             }
         };
-        header.addView(new LoginLandscape(context),new FrameLayout.LayoutParams(MATCH,MATCH));
+        header.addView(new LoginLandscape(context,true),new FrameLayout.LayoutParams(MATCH,MATCH));
         View shade=new View(context);
         shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{0xd2062c38,0x77062c38,0x09062c38}));
@@ -52,7 +52,7 @@ final class ShelfView extends LinearLayout {
         heading.setOrientation(VERTICAL);
         LinearLayout toolbar=new LinearLayout(context);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(6),dp(2),dp(14),0);
+        toolbar.setPadding(dp(6),dp(5),dp(14),0);
         if (back!=null) {
             ImageButton arrow=new ImageButton(context);
             arrow.setContentDescription(backLabel);
@@ -71,14 +71,15 @@ final class ShelfView extends LinearLayout {
         toolbar.addView(brand,new LayoutParams(0,WRAP,1));
         if (shortcut!=null) {
             TextView quick=control(link,linkIcon,Color.WHITE,shortcut);
-            quick.setBackground(surface(0x6606232b,0x9906232b,16,0x40ffffff));
+            quick.setBackground(new InsetDrawable(surface(0x7706232b,0xaa06232b,18,0x45ffffff),
+                    0,dp(6),0,dp(6)));
             quick.setPadding(dp(12),dp(8),dp(12),dp(8));
             toolbar.addView(quick,WRAP,WRAP);
         }
         heading.addView(toolbar,MATCH,WRAP);
         title=text(name,26,0xfffffcf4,true);
         title.setMaxLines(2);
-        title.setPadding(dp(20),dp(9),dp(16),0);
+        title.setPadding(dp(20),dp(6),dp(16),0);
         heading.addView(title,MATCH,WRAP);
         TextView count=text(summary,14,0xffffe2a8,false);
         count.setMaxLines(2);
@@ -95,6 +96,7 @@ final class ShelfView extends LinearLayout {
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         grid.setPadding(dp(14),dp(14),dp(14),dp(16));
         grid.setClipToPadding(false);
+        grid.setScrollBarStyle(SCROLLBARS_OUTSIDE_OVERLAY);
         grid.setSelector(new ColorDrawable(Color.TRANSPARENT));
         grid.setCacheColorHint(Color.TRANSPARENT);
         grid.setAdapter(new Cards());
@@ -137,14 +139,16 @@ final class ShelfView extends LinearLayout {
         more.setContentDescription("Следующая страница каталога");
         prev.setEnabled(current>0);
         more.setEnabled(current+1<total);
-        prev.setAlpha(prev.isEnabled() ? 1f : .38f);
-        more.setAlpha(more.isEnabled() ? 1f : .38f);
+        prev.setAlpha(prev.isEnabled() ? 1f : .56f);
+        more.setAlpha(more.isEnabled() ? 1f : .56f);
+        prev.setPadding(dp(6),0,dp(6),0);
+        more.setPadding(dp(6),0,dp(6),0);
         TextView page=text((current+1)+" из "+total,14,INK,false);
         page.setGravity(Gravity.CENTER);
         page.setContentDescription("Страница "+page.getText());
-        row.addView(prev,new LayoutParams(0,WRAP,1));
+        row.addView(prev,WRAP,WRAP);
         row.addView(page,new LayoutParams(0,WRAP,1));
-        row.addView(more,new LayoutParams(0,WRAP,1));
+        row.addView(more,WRAP,WRAP);
         addView(row,MATCH,WRAP);
     }
 

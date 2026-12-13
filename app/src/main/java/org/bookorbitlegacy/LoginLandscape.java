@@ -12,17 +12,21 @@ final class LoginLandscape extends View {
     private LinearGradient sky, water;
     private RadialGradient glow;
     private float w,h,x,y,r,lake;
+    private final boolean shelf;
 
-    LoginLandscape(Context context) {
+    LoginLandscape(Context context) { this(context,false); }
+
+    LoginLandscape(Context context,boolean shelf) {
         super(context);
+        this.shelf=shelf;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
     @Override protected void onSizeChanged(int width,int height,int oldW,int oldH) {
         w=width; h=height;
         boolean tall=h>w;
-        x=w*(tall ? .68f : .805f);
-        y=h*(tall ? .55f : .39f);
+        x=w*(shelf ? .84f : tall ? .68f : .805f);
+        y=h*(shelf ? .49f : tall ? .55f : .39f);
         lake=h*(tall ? .765f : .72f);
         r=Math.min(w*.084f,h*.126f);
         sky=new LinearGradient(0,0,0,lake,new int[]{0xff062c39,0xff10535c,0xff519c93,0xffe6bc7e},

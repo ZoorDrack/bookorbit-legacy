@@ -25,7 +25,8 @@ final class ShelfArt extends View {
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
     void bind(String name,int icon) {
-        int seed=name.hashCode()&0x7fffffff;
+        int hash=name.hashCode();
+        int seed=(icon==0 ? hash^(hash>>>16) : hash)&0x7fffffff;
         variant=(seed/PALETTES.length)%3;
         tones=PALETTES[seed%PALETTES.length];
         symbol=icon;
@@ -68,7 +69,7 @@ final class ShelfArt extends View {
         for (int j=0;j<3;j++) {
             path.reset(); path.moveTo(1,48+j*4);
             for (int i=0;i<=6;i++)
-                path.lineTo(1+i*8.6f,30+8*j+(i*7+j*11+variant*3)%14);
+                path.lineTo(1+i*8.6f,30+8*j+(i*5+i*i*3+j*7+variant*4)%13);
             path.lineTo(53,54+j*4); path.lineTo(53,62);
             path.lineTo(1,62); path.close();
             p.setColor(tones[2-j]); c.drawPath(path,p);
