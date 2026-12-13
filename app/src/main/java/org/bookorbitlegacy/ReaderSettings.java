@@ -47,7 +47,10 @@ final class ReaderSettings {
         preview = new TextView(context);
         sample = new ScrollView(context);
         sample.setFillViewport(true);
-        sample.addView(preview);
+        sample.addView(preview,new ScrollView.LayoutParams(-1,-2));
+        sample.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            if (r-l!=or-ol) updateSample();
+        });
         root.addView(sample, new LinearLayout.LayoutParams(-1, 0, 1));
         controls = column();
         controls.setPadding(dp(16),dp(4),dp(16),dp(12));
@@ -175,11 +178,15 @@ final class ReaderSettings {
             LinearLayout fonts = row();
             choices(fonts,new String[]{"С засечками","Без засечек"},draft.sans ? 1 : 0,v -> draft.sans = v==1);
             controls.addView(fonts);
+            label("Выравнивание");
+            LinearLayout alignment = row();
+            choices(alignment,new String[]{"По ширине","По левому краю"},draft.justify ? 0 : 1,v -> draft.justify = v==0);
+            controls.addView(alignment);
+            slider("Отступ первой строки"," dp",0,36,2,draft.indent,v -> draft.indent = v);
             slider("Размер шрифта"," sp",14,40,1,draft.font,v -> draft.font = v);
             slider("Межстрочный интервал"," %",100,180,5,draft.spacing,v -> draft.spacing = v);
             slider("Поля по бокам"," dp",4,40,2,draft.margin,v -> draft.margin = v);
             slider("Поля сверху и снизу"," dp",4,28,2,draft.vertical,v -> draft.vertical = v);
-            slider("Отступ первой строки"," dp",0,36,2,draft.indent,v -> draft.indent = v);
         } else if (tab == 1) {
             label("Тема");
             LinearLayout themes = row();
@@ -212,8 +219,13 @@ final class ReaderSettings {
     private void update() {
         draft.applyText(preview);
         sample.setBackgroundColor(draft.paper());
-        preview.setText(ReaderStyle.format(SAMPLE,0,SAMPLE.length(),dp(draft.indent)));
-        sample.scrollTo(0,0);
+        updateSample();
         ReaderStyle.light(dialog.getWindow(),draft.brightness);
+    }
+
+    private void updateSample() {
+        CharSequence value=ReaderStyle.format(SAMPLE,0,SAMPLE.length(),dp(draft.indent));
+        preview.setText(draft.justify ? Prose.align(preview,value,sample.getWidth(),false) : value);
+        sample.scrollTo(0,0);
     }
 }

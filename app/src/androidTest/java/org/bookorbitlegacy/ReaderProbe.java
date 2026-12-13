@@ -157,7 +157,81 @@ final class ReaderProbe {
         SeekBar bar=(SeekBar)find(target,"Переход по книге");
         report.putString("geometry","PROSE_METRICS width="+available+" indent="+tv.getLayout().getPrimaryHorizontal(0)
                 +" lineEnd="+tv.getLayout().getLineRight(1)+" slider="+bar.getWidth()+"x"+bar.getHeight()
-                +" thumb="+bar.getThumb().getBounds()+" track="+bar.getProgressDrawable().getBounds());
+                +" padding="+bar.getPaddingLeft());
+        checkSlider(bar);
+        checkTextPreferences();
+        checkProse(target,style,page,width,height,indent);
+    }
+
+    private void checkSlider(SeekBar bar) {
+        int initial=bar.getProgress(), w=bar.getWidth(), h=bar.getHeight();
+        android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(w,h,android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas=new android.graphics.Canvas(image);
+        for (int value:new int[]{0,bar.getMax()/2,bar.getMax()}) {
+            bar.setProgress(value);
+            image.eraseColor(0);
+            bar.draw(canvas);
+            int x=bar.getPaddingLeft()+Math.round((w-bar.getPaddingLeft()-bar.getPaddingRight())*(value/(float)bar.getMax()));
+            int y=h/2, delta=Math.round(5*activity.getResources().getDisplayMetrics().density);
+            int track=value==bar.getMax() ? w/4 : w*3/4;
+            int color=value==bar.getMax() ? BookSeekBar.BLUE : BookSeekBar.TRACK;
+            if (image.getPixel(x,y-delta)!=BookSeekBar.BLUE || image.getPixel(x,y+delta)!=BookSeekBar.BLUE
+                    || image.getPixel(track,y)!=color || image.getPixel(track,y+delta)!=0)
+                throw new AssertionError("Slider center "+x+","+y+" progress "+value);
+        }
+        image.recycle();
+        bar.setProgress(initial);
+    }
+
+    private void checkProse(ReaderPane target,ReaderStyle style,PageFlow page,int width,int height,int indent) {
+        TextView view=target.text;
+        android.text.Layout justified=view.getLayout();
+        if (!page.displayed().toString().contentEquals(view.getText())) throw new AssertionError("Source changed");
+        int lines=justified.getLineCount(), stretched=0, paragraphs=0;
+        float[] right=new float[lines];
+        int[] starts=new int[lines];
+        for (int i=0;i<lines;i++) {
+            int from=starts[i]=justified.getLineStart(i);
+            boolean first=from==0 || view.getText().charAt(from-1)=='\n';
+            if (first) paragraphs++;
+            if (Math.abs(justified.getPrimaryHorizontal(from)-(first ? indent : 0))>1)
+                throw new AssertionError("Indent on line "+i+" got "+justified.getPrimaryHorizontal(from));
+            right[i]=justified.getLineRight(i);
+        }
+        style.justify=false;
+        target.display(fixture,page.displayed(),page.start());
+        layout(target,width,height);
+        android.text.Layout plain=view.getLayout();
+        if (lines!=plain.getLineCount()) throw new AssertionError("Wrapping changed");
+        for (int i=0;i<lines;i++) {
+            if (starts[i]!=plain.getLineStart(i)) throw new AssertionError("Word moved");
+            boolean last=view.getText().charAt(plain.getLineEnd(i)-1)=='\n';
+            float before=plain.getLineRight(i);
+            if (last && Math.abs(right[i]-before)>1) throw new AssertionError("Paragraph ending stretched");
+            if (!last && before<plain.getWidth()-5 && Math.abs(right[i]-plain.getWidth())<=3) stretched++;
+        }
+        report.putString("alignment","PROSE_METRICS aligned="+stretched+" lines="+lines+" paragraphs="+paragraphs);
+        if (paragraphs<2 || stretched<lines/3)
+            throw new AssertionError("Aligned only "+stretched+" of "+lines+" right="+java.util.Arrays.toString(right));
+        style.justify=true;
+        target.pages(false,false);
+        target.display(fixture,page.displayed(),page.start());
+        layout(target,width,height);
+        for (int i=0;i<lines;i++)
+            if (Math.abs(view.getLayout().getLineRight(i)-right[i])>1) throw new AssertionError("Scroll alignment");
+    }
+
+    private void checkTextPreferences() {
+        SharedPreferences p=activity.getSharedPreferences("test-layout-options",Context.MODE_PRIVATE);
+        p.edit().clear().putInt("indent",0).apply();
+        ReaderStyle s=ReaderStyle.read(p);
+        if (s.indent!=24 || !s.justify) throw new AssertionError("Old defaults");
+        p.edit().putInt("indent",12).apply();
+        if (ReaderStyle.read(p).indent!=12) throw new AssertionError("Lost custom indent");
+        s.indent=0;
+        s.justify=false;
+        s.save(p);
+        if (ReaderStyle.read(p).indent!=0 || ReaderStyle.read(p).justify) throw new AssertionError("Explicit zero");
     }
 
     private Fb2 fixture;

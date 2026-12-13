@@ -14,7 +14,9 @@ import android.widget.TextView;
 /** Display preferences never modify the book text or its UTF-16 offsets. */
 final class ReaderStyle {
     static final int PAPER = 0, DAY = 1, NIGHT = 2;
-    int theme = PAPER, font = 22, spacing = 125, margin = 18, vertical = 12, indent;
+    static final int DEFAULT_INDENT = 24;
+    int theme = PAPER, font = 22, spacing = 125, margin = 18, vertical = 12, indent = DEFAULT_INDENT;
+    boolean justify = true;
     int brightness = -1;
     boolean sans, edge, status = true, paged = true, mirror, volume;
 
@@ -25,7 +27,10 @@ final class ReaderStyle {
         s.spacing = prefs.getInt("spacing", s.spacing);
         s.margin = prefs.getInt("margin", s.margin);
         s.vertical = prefs.getInt("vertical", s.vertical);
-        s.indent = prefs.getInt("indent", 0);
+        s.indent = prefs.getInt("indent", DEFAULT_INDENT);
+        // Old builds wrote zero even when the user only changed the theme.
+        if (s.indent == 0 && !prefs.contains("justify")) s.indent = DEFAULT_INDENT;
+        s.justify = prefs.getBoolean("justify", true);
         s.brightness = prefs.getInt("brightness", -1);
         s.sans = prefs.getBoolean("sans", false);
         s.edge = prefs.getBoolean("edge", false);
@@ -38,7 +43,7 @@ final class ReaderStyle {
 
     void save(SharedPreferences prefs) {
         prefs.edit().putInt("theme", theme).putInt("font", font).putInt("spacing", spacing)
-                .putInt("margin", margin).putInt("vertical", vertical).putInt("indent", indent)
+                .putInt("margin", margin).putInt("vertical", vertical).putInt("indent", indent).putBoolean("justify", justify)
                 .putInt("brightness", brightness).putBoolean("sans", sans).putBoolean("edge", edge)
                 .putBoolean("readerStatus", status).putBoolean("pages", paged)
                 .putBoolean("mirror", mirror).putBoolean("volume", volume).apply();

@@ -305,7 +305,7 @@ public final class MainActivity extends Activity {
             return;
         }
         reset("home");
-        heading("BookOrbit Legacy 0.0.14");
+        heading("BookOrbit Legacy 0.0.15");
         info("Подключено: " + api.base);
         addButton("Библиотеки", this::libraries);
         addButton("Скачанные книги", this::offline);

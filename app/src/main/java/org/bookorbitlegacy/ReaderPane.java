@@ -116,7 +116,7 @@ final class ReaderPane extends FrameLayout {
         LinearLayout.LayoutParams rail = new LinearLayout.LayoutParams(-1, dp(3));
         rail.setMargins(dp(16), 0, dp(16), dp(3));
         bottom.addView(track, rail);
-        position = new SeekBar(context) {
+        position = new BookSeekBar(context,dp(16)) {
             @Override public boolean onTouchEvent(MotionEvent event) {
                 cancelled = event.getActionMasked() == MotionEvent.ACTION_CANCEL;
                 return super.onTouchEvent(event);
@@ -163,7 +163,11 @@ final class ReaderPane extends FrameLayout {
     }
 
     void display(Fb2 book, CharSequence shown, int start) {
-        text.setText(markers.format(book,shown,start,style.theme==ReaderStyle.NIGHT));
+        CharSequence value=markers.format(book,shown,start,style.theme==ReaderStyle.NIGHT);
+        int end=start+value.length();
+        boolean continues=end<book.pictures.length(book.text) && book.pictures.character(book.text,end)!='\n';
+        int width=scroll.getWidth()>0 ? scroll.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        text.setText(style.justify ? Prose.align(text,value,width,continues) : value);
     }
 
     boolean showingPicture() { return viewer != null; }
