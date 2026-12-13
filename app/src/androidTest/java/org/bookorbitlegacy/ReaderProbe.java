@@ -212,13 +212,13 @@ final class ReaderProbe {
         return true;
     }
 
-    private void capturePage(android.os.Bundle report) {
-        float scale=360f/pane.getWidth();
-        android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(360,Math.round(pane.getHeight()*scale),
+    private void capture(android.os.Bundle report,View view,int width,String key) {
+        float scale=(float)width/view.getWidth();
+        android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(width,Math.round(view.getHeight()*scale),
                 android.graphics.Bitmap.Config.ARGB_8888);
         android.graphics.Canvas canvas=new android.graphics.Canvas(image);
         canvas.scale(scale,scale);
-        pane.draw(canvas);
+        view.draw(canvas);
         // KitKat adbd lacks binary exec-out. Return the synthetic sample in the test report.
         java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
         if (!image.compress(android.graphics.Bitmap.CompressFormat.JPEG,90,out)) throw new AssertionError("JPEG");
@@ -226,8 +226,8 @@ final class ReaderProbe {
         String data=android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP);
         StringBuilder preview=new StringBuilder();
         for (int i=0;i<data.length();i+=1000)
-            preview.append("\nFB2_PREVIEW ").append(data,i,Math.min(i+1000,data.length()));
-        report.putString("preview",preview.toString());
+            preview.append("\n").append(key).append("_PREVIEW ").append(data,i,Math.min(i+1000,data.length()));
+        report.putString(key,preview.toString());
     }
 
     private static void hasStyle(android.text.Spanned value,String word,Class<?> type) {
@@ -250,7 +250,23 @@ final class ReaderProbe {
                 .putBoolean("pageHint",true).putBoolean("readerHint",true)
                 .putBoolean("illustrated_readingTime",false).commit()) throw new AssertionError("State");
         activity=(MainActivity)test.startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        await("illustrated book", () -> button((ViewGroup)((ScrollView)page()).getChildAt(0),"Скачанные книги").performClick());
+        await("login and offline access", () -> {
+            LoginView v=loginView();
+            if (!activity.hasWindowFocus() || v.getWidth()==0 || v.other.getWidth()==0) return false;
+            if (activity.getCurrentFocus() instanceof EditText || v.password.length()!=0
+                    || activity.getApplicationInfo().icon==0 || activity.getPackageManager()
+                    .getApplicationIcon(activity.getApplicationInfo())==null) throw new AssertionError("Startup");
+            if (v.server.length()!=0 || v.username.length()!=0) throw new AssertionError("Expected disposable profile");
+            capture(report,page(),360,"LOGIN");
+            LoginView wide=new LoginView(activity,"","",false,"");
+            float density=activity.getResources().getDisplayMetrics().density;
+            int w=Math.round(960*density), h=Math.round(600*density);
+            wide.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+            wide.layout(0,0,w,h);
+            capture(report,wide,960,"TABLET");
+            return v.other.performClick();
+        });
         selectFirst("select illustrated book");
         await("page typography and cover", () -> {
             if (!(page() instanceof ReaderPane)) return false;
@@ -259,7 +275,7 @@ final class ReaderProbe {
         });
         String original=pane.text.getText().toString();
         test.waitForIdleSync();
-        test.runOnMainSync(() -> capturePage(report));
+        test.runOnMainSync(() -> capture(report,pane,360,"FB2"));
         long initial=android.os.Debug.getPss();
         long peak=initial;
         for (int i=0;i<2;i++) {
@@ -340,7 +356,7 @@ final class ReaderProbe {
                 .putBoolean("volume",true).putBoolean("pages",true).putBoolean("pageHint",true)
                 .putBoolean("notes_readingTime",false).commit()) throw new AssertionError("Notes state");
         activity = (MainActivity)test.startActivitySync(new Intent(app,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        await("notes home", () -> button((ViewGroup)((ScrollView)page()).getChildAt(0),"Скачанные книги").performClick());
+        await("notes home", () -> loginView().other.performClick());
         selectFirst("notes book");
         await("notes loaded", () -> {
             if (!(page() instanceof ReaderPane)) return false;
@@ -444,15 +460,7 @@ final class ReaderProbe {
                 .putBoolean("pages",false).putBoolean("readerHint",true).putInt(POSITION,start).commit()) throw new AssertionError("Test state");
         Intent intent = new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity = (MainActivity)test.startActivitySync(intent);
-        await("home", () -> {
-            ViewGroup home = (ViewGroup)((ScrollView)page()).getChildAt(0);
-            for (int i = 0; i < home.getChildCount(); i++) {
-                View item = home.getChildAt(i);
-                if (item instanceof Button && "Скачанные книги".contentEquals(((Button)item).getText()))
-                    return item.performClick();
-            }
-            return false;
-        });
+        await("home", () -> loginView().other.performClick());
         await("library", () -> {
             ViewGroup listScreen = (ViewGroup)page();
             ListView list = (ListView)listScreen.getChildAt(listScreen.getChildCount()-1);
@@ -703,12 +711,9 @@ final class ReaderProbe {
                 && prefs.getInt(POSITION,-1)==start && pane.scroll.getScrollY()==0);
     }
 
-    private Button button(ViewGroup group, String title) {
-        for (int i=0; i<group.getChildCount(); i++) {
-            View child = group.getChildAt(i);
-            if (child instanceof Button && title.contentEquals(((Button)child).getText())) return (Button)child;
-        }
-        throw new AssertionError(title);
+    private LoginView loginView() {
+        ViewGroup root=(ViewGroup)((ScrollView)page()).getChildAt(0);
+        return (LoginView)root.getChildAt(0);
     }
 
     private void dialogButton(String title) {
@@ -749,7 +754,7 @@ final class ReaderProbe {
             if (activity.getWindow().getAttributes().screenBrightness != -1f)
                 throw new AssertionError("Window brightness leaked");
             activity.onBackPressed();
-            return button((ViewGroup)((ScrollView)page()).getChildAt(0),"Подключиться к BookOrbit").performClick();
+            return page() instanceof ScrollView && loginView()!=null;
         });
         test.waitForIdleSync();
         Context app = test.getTargetContext();
@@ -760,22 +765,38 @@ final class ReaderProbe {
         final EditText[] password = new EditText[1];
         await("login fields", () -> {
             if (!activity.hasWindowFocus() || page().getHeight() == 0) return false;
-            ViewGroup form = (ViewGroup)((ScrollView)page()).getChildAt(0);
+            LoginView form=loginView();
             full[0] = visibleHeight();
-            int number = 0;
-            for (int i=0; i<form.getChildCount(); i++) {
-                if (!(form.getChildAt(i) instanceof EditText)) continue;
-                EditText edit = (EditText)form.getChildAt(i);
-                edit.setText(number++ == 0 ? "http://10.0.2.2:18097" : "demo");
-                password[0] = edit;
-            }
-            return number==3 && password[0].requestFocus();
+            form.server.setText("");
+            form.testHttps.performClick();
+            if (form.server.getError()==null) throw new AssertionError("Empty server");
+            form.server.setText("http://10.0.2.2:18097");
+            form.enter.performClick();
+            if (form.username.getError()==null) throw new AssertionError("Missing username");
+            form.username.setText("demo");
+            form.enter.performClick();
+            if (form.password.getError()==null) throw new AssertionError("Missing password");
+            password[0]=form.password;
+            password[0].setText("demo");
+            password[0].setSelection(2);
+            form.eye.performClick();
+            if (form.password.getTransformationMethod()!=null || form.password.getSelectionEnd()!=2)
+                throw new AssertionError("Show password");
+            form.eye.performClick();
+            if (!(form.password.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod)
+                    || !form.password.getText().toString().equals("demo") || form.password.getSelectionEnd()!=2)
+                throw new AssertionError("Hide password");
+            return password[0].requestFocus();
         });
         test.waitForIdleSync();
         await("show keyboard", () -> ((InputMethodManager)activity.getSystemService(Context.INPUT_METHOD_SERVICE))
                 .showSoftInput(password[0],0));
         await("keyboard actually visible", () -> full[0]-visibleHeight() > 100);
-        await("login with IME", () -> button((ViewGroup)((ScrollView)page()).getChildAt(0),"Войти").performClick());
+        await("login with IME", () -> {
+            if (!password[0].getGlobalVisibleRect(new android.graphics.Rect())) return false;
+            password[0].onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            return true;
+        });
         dialogButton("Продолжить");
         await("login returned full height", () -> page() instanceof LinearLayout && visibleHeight() >= full[0]-2
                 && !(activity.getCurrentFocus() instanceof EditText));

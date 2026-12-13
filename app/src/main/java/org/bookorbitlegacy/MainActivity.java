@@ -4,7 +4,6 @@ import android.app.*;
 import android.os.*;
 import android.content.*;
 import android.graphics.Color;
-import android.text.InputType;
 import android.view.*;
 import android.view.inputmethod.InputMethodManager;
 import android.content.res.Configuration;
@@ -18,7 +17,7 @@ import org.json.*;
  * A deliberately small, native API-19 proof of concept.
  */
 public final class MainActivity extends Activity {
-    private static final String DEFAULT_SERVER = "";
+    private LoginView login;
     private static final int CHUNK = 9000;
     private SharedPreferences prefs;
     private Api api;
@@ -124,6 +123,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        if (login != null) login.reveal(false);
         timer.removeCallbacks(checkpoint);
         updateClock(false);
         if (sessions != null) sessions.flush();
@@ -170,7 +170,11 @@ public final class MainActivity extends Activity {
     }
 
     private void reset(String name) {
-        if ("login".equals(screen)) hideKeyboard();
+        if (login != null) {
+            hideKeyboard();
+            login.password.setText("");
+            login = null;
+        }
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | ("login".equals(name) ? WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
                 : WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN));
@@ -296,39 +300,33 @@ public final class MainActivity extends Activity {
         scroll = null;
         text = null;
         pane = null;
+        if (api == null) {
+            loginScreen();
+            return;
+        }
         reset("home");
-        heading("BookOrbit Legacy 0.0.13");
-        info(api == null ? "Сервер не подключён. Скачанные книги доступны без сети." : "Подключено: " + api.base);
-        addButton(api == null ? "Подключиться к BookOrbit" : "Библиотеки", () -> {
-            if (api == null) loginScreen(); else libraries();
-        });
+        heading("BookOrbit Legacy 0.0.14");
+        info("Подключено: " + api.base);
+        addButton("Библиотеки", this::libraries);
         addButton("Скачанные книги", this::offline);
-        if (api != null) addButton("Другое подключение", this::loginScreen);
+        addButton("Другое подключение", this::loginScreen);
         info("FB2 · Обмен позициями — в меню «Синхронизация». Там же можно отключить учёт времени чтения в BookOrbit.");
         if (sessions != null) info("Статистика чтения · " + sessions.status());
     }
 
-    private EditText field(String hint, String value, boolean password) {
-        EditText e = new EditText(this);
-        e.setSingleLine(true);
-        e.setHint(hint);
-        e.setText(value);
-        e.setInputType(password ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        root.addView(e, new LinearLayout.LayoutParams(-1, -2));
-        return e;
-    }
-
     private void loginScreen() {
         reset("login");
-        heading("Подключение");
-        EditText server = field("Адрес сервера", prefs.getString("server", DEFAULT_SERVER), false);
-        server.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
-                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        info("Пример адреса: books.example.org или 10.0.0.2:8096. Для домена используется HTTPS.");
-        EditText username = field("Имя пользователя", prefs.getString("username", ""), false);
-        EditText password = field("Пароль", "", true);
-        info("Пароль и токены не сохраняются после завершения процесса. HTTP не шифруется: используй только доверенную домашнюю сеть; для внешнего доступа — HTTPS или VPN.");
-        addButton("Войти", () -> {
+        root.setPadding(0,0,0,0);
+        String status = sessions == null || sessions.count() == 0 ? "" : "Статистика чтения · " + sessions.status();
+        login = new LoginView(this, prefs.getString("server",""), prefs.getString("username",""), api != null, status);
+        root.addView(login, new LinearLayout.LayoutParams(-1,-1));
+        login.requestFocus();
+        EditText server = login.server;
+        EditText username = login.username;
+        EditText password = login.password;
+        login.enter.setOnClickListener(v -> {
+            if (busy) return;
+            login.reveal(false);
             final Api connection;
             try {
                 connection = new Api(server.getText().toString());
@@ -341,7 +339,9 @@ public final class MainActivity extends Activity {
             String u = username.getText().toString().trim();
             String p = password.getText().toString();
             if (u.isEmpty() || p.isEmpty()) {
-                message("Введи логин и пароль");
+                EditText missing = u.isEmpty() ? username : password;
+                missing.setError(u.isEmpty() ? "Введи логин" : "Введи пароль");
+                missing.requestFocus();
                 return;
             }
             hideKeyboard();
@@ -367,13 +367,27 @@ public final class MainActivity extends Activity {
                 go.run();
             }
         });
-        addButton("Проверить HTTPS без входа", () -> {
-            String address = server.getText().toString();
+        login.testHttps.setOnClickListener(v -> {
+            if (busy) return;
+            login.reveal(false);
+            final String address;
+            try {
+                address = ServerAddress.normalize(server.getText().toString());
+            } catch (IOException e) {
+                server.setError(e.getMessage());
+                server.requestFocus();
+                return;
+            }
+            server.setText(address);
+            hideKeyboard();
             async("Проверка HTTPS…", () -> new Api(address).checkHttps(),
                     result -> new AlertDialog.Builder(this).setTitle("Проверка HTTPS")
                             .setMessage(result).setPositiveButton("ОК", null).show());
         });
-        addButton("Назад", this::home);
+        login.other.setOnClickListener(v -> {
+            if (busy) return;
+            if (api == null) offline(); else home();
+        });
     }
 
     private String scopeKey(String base, int user) throws Exception {
@@ -1241,7 +1255,7 @@ public final class MainActivity extends Activity {
             else closeBook();
         } else if ("catalog".equals(screen)) {
             libraries();
-        } else if (!"home".equals(screen)) {
+        } else if (!"home".equals(screen) && !(login != null && api == null)) {
             home();
         } else super.onBackPressed();
     }

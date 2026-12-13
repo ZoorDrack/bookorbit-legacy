@@ -1,4 +1,5 @@
 <resources>
+    <color name="orbit_background">#09555a</color>
     <style name="AppTheme" parent="android:style/Theme.Holo.Light.NoActionBar">
         <item name="android:windowBackground">#f6f2e8</item>
         <item name="android:fontFamily">sans</item>

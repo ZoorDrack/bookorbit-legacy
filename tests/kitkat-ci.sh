@@ -48,8 +48,13 @@ adb shell input keyevent 82
 timeout 140 adb shell am instrument -w org.bookorbitlegacy.test/org.bookorbitlegacy.KitKatProbe | tee "$fixture/report"
 grep -q KITKAT_TLS_OK "$fixture/report" || { adb logcat -d -s AndroidRuntime:E; exit 1; }
 
-# This preview is rendered only from the offline synthetic test-layout fixture.
+# Only the empty login form and synthetic book on the disposable emulator are captured.
 mkdir -p app/build/reports/reader
 preview=app/build/reports/reader/layout-sample.jpg
 sed -n 's/^FB2_PREVIEW //p' "$fixture/report" | tr -d '\r\n' | base64 -d > "$preview"
 file "$preview" | grep -q JPEG
+for key in LOGIN TABLET; do
+  preview="app/build/reports/reader/$key.jpg"
+  sed -n "s/^${key}_PREVIEW //p" "$fixture/report" | tr -d '\r\n' | base64 -d > "$preview"
+  file "$preview" | grep -q JPEG
+done

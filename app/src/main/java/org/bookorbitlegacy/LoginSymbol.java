@@ -1,0 +1,60 @@
+package org.bookorbitlegacy;
+
+import android.graphics.*;
+import android.graphics.drawable.Drawable;
+
+/** Monoline glyphs on a 24 unit grid, including on pre-vector Android. */
+final class LoginSymbol extends Drawable {
+    static final int SERVER=1, USER=2, KEY=3, SHOW=4, HIDE=5, ARROW=6, BOOK=7, BACK=8;
+    private final int kind, size;
+    private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    LoginSymbol(int kind,int size,int color) {
+        this.kind=kind;
+        this.size=size;
+        p.setColor(color);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.8f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+    }
+    @Override public int getIntrinsicWidth() { return size; }
+    @Override public int getIntrinsicHeight() { return size; }
+    @Override public void setAlpha(int alpha) { p.setAlpha(alpha); }
+    @Override public void setColorFilter(ColorFilter filter) { p.setColorFilter(filter); }
+    @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+
+    @Override public void draw(Canvas c) {
+        Rect b=getBounds();
+        c.save(); c.translate(b.left,b.top); c.scale(b.width()/24f,b.height()/24f);
+        Path s=new Path();
+        switch (kind) {
+            case SERVER:
+                c.drawCircle(12,12,9,p);
+                c.drawOval(new RectF(8,3,16,21),p); c.drawLine(3,12,21,12,p);
+                break;
+            case USER:
+                c.drawCircle(12,8,4,p);
+                s.moveTo(4.5f,21); s.cubicTo(4.5f,12,19.5f,12,19.5f,21); break;
+            case KEY:
+                c.drawRoundRect(new RectF(5,10,19,21),2,2,p);
+                s.moveTo(8,10); s.lineTo(8,7); s.cubicTo(8,1,16,1,16,7); s.lineTo(16,10);
+                c.drawLine(12,14.5f,12,16.5f,p); break;
+            case SHOW: case HIDE:
+                s.moveTo(2,12); s.quadTo(12,-2,22,12); s.quadTo(12,26,2,12); s.close();
+                c.drawCircle(12,12,3,p);
+                if (kind==HIDE) c.drawLine(4,3,20,21,p);
+                break;
+            case BOOK:
+                s.moveTo(12,6); s.quadTo(8,3,2,4); s.lineTo(2,18);
+                s.quadTo(8,17,12,20); s.quadTo(16,17,22,18); s.lineTo(22,4);
+                s.quadTo(16,3,12,6); s.lineTo(12,20); break;
+            case BACK: case ARROW:
+                if (kind==BACK) c.rotate(180,12,12);
+                c.drawLine(4,12,20,12,p);
+                s.moveTo(14,6); s.lineTo(20,12); s.lineTo(14,18); break;
+            default: break;
+        }
+        c.drawPath(s,p); c.restore();
+    }
+}
