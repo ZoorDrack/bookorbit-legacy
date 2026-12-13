@@ -5,7 +5,7 @@ import android.graphics.drawable.Drawable;
 
 /** Monoline glyphs on a 24 unit grid, including on pre-vector Android. */
 final class LoginSymbol extends Drawable {
-    static final int SERVER=1, USER=2, KEY=3, SHOW=4, HIDE=5, ARROW=6, BOOK=7, BACK=8, DOWNLOAD=9, LIBRARY=10, NEXT=11, SWITCH=12;
+    static final int SERVER=1, USER=2, KEY=3, SHOW=4, HIDE=5, ARROW=6, BOOK=7, BACK=8, DOWNLOAD=9, LIBRARY=10, NEXT=11, SWITCH=12, LOGOUT=13;
     private final int kind, size;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -58,6 +58,10 @@ final class LoginSymbol extends Drawable {
                 c.drawLine(14,5,20,20,p); c.drawLine(3,8,5,8,p); break;
             case NEXT:
                 s.moveTo(9,6); s.lineTo(15,12); s.lineTo(9,18); break;
+            case LOGOUT:
+                s.moveTo(11,3); s.lineTo(3,3); s.lineTo(3,21); s.lineTo(11,21);
+                c.drawLine(9,12,21,12,p);
+                s.moveTo(16,7); s.lineTo(21,12); s.lineTo(16,17); break;
             case SWITCH:
                 c.drawLine(4,7,20,7,p); c.drawLine(4,17,20,17,p);
                 s.moveTo(16,3); s.lineTo(20,7); s.lineTo(16,11);

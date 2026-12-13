@@ -134,12 +134,55 @@ final class ShelfView extends LinearLayout {
         return grid;
     }
 
+    // A compound drawable is anchored at the top on KitKat, independently of the caption.
+    private final class HomeAction extends LinearLayout {
+        final ImageView icon;
+        final TextView label;
+        final float normal;
+
+        HomeAction(int height) {
+            super(ShelfView.this.getContext());
+            setLayoutParams(new AbsListView.LayoutParams(MATCH,height));
+            setOrientation(VERTICAL);
+            setGravity(Gravity.CENTER);
+            setBackground(surface(0xfffffefa,0xffdaeee7,12,0xffe6e2d9));
+            setPadding(dp(4),0,dp(4),0);
+            icon=new ImageView(getContext());
+            addView(icon,dp(22),dp(22));
+            label=text("",13,TEAL,false);
+            normal=label.getTextSize();
+            label.setMaxLines(1);
+            label.setGravity(Gravity.CENTER);
+            LayoutParams lp=new LayoutParams(MATCH,WRAP);
+            lp.topMargin=dp(5);
+            addView(label,lp);
+        }
+
+        void bind(Entry e) {
+            setContentDescription(e.name);
+            icon.setImageDrawable(new LoginSymbol(e.symbol,dp(22),TEAL));
+            label.setText(e.symbol==LoginSymbol.DOWNLOAD ? "Скачанные" :
+                    e.symbol==LoginSymbol.LOGOUT ? "Выйти" : e.name);
+        }
+
+        @Override protected void onMeasure(int ws,int hs) {
+            int room=MeasureSpec.getSize(ws)-getPaddingLeft()-getPaddingRight();
+            Paint paint=new Paint(label.getPaint());
+            paint.setTextSize(normal);
+            String title=label.getText().toString();
+            while (room>0 && paint.measureText(title)>room-1 && paint.getTextSize()>normal*.65f)
+                paint.setTextSize(paint.getTextSize()-0.5f);
+            label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,paint.getTextSize());
+            super.onMeasure(ws,hs);
+        }
+    }
+
     // Keep all three destinations reachable above the independently scrollable reading shelf.
     void homeActions(Runnable refresh) {
         grid.setNumColumns(rows.size());
         grid.setHorizontalSpacing(dp(7));
         grid.setPadding(dp(12),dp(10),dp(12),dp(4));
-        int height=dp(42)+text("",13,INK,false).getLineHeight();
+        int height=dp(48)+text("",13,INK,false).getLineHeight();
         grid.setLayoutParams(new LayoutParams(MATCH,height+dp(14)));
         grid.setAdapter(new BaseAdapter() {
             @Override public int getCount() { return rows.size(); }
@@ -147,17 +190,9 @@ final class ShelfView extends LinearLayout {
             @Override public long getItemId(int i) { return i; }
             @Override public View getView(int i,View recycled,ViewGroup parent) {
                 Entry e=getItem(i);
-                TextView t=recycled==null ? text("",13,TEAL,false) : (TextView)recycled;
-                t.setText(e.symbol==LoginSymbol.DOWNLOAD ? "Скачанные" :
-                        e.name.startsWith("Выйти") ? "Выйти" : e.name);
-                t.setMaxLines(1);
-                t.setContentDescription(e.name);
-                t.setCompoundDrawablesWithIntrinsicBounds(null,new LoginSymbol(e.symbol,dp(22),TEAL),null,null);
-                t.setCompoundDrawablePadding(dp(6));
-                t.setGravity(Gravity.CENTER);
-                t.setBackground(surface(0xfffffefa,0xffdaeee7,12,0xffe6e2d9));
-                t.setLayoutParams(new AbsListView.LayoutParams(MATCH,height));
-                return t;
+                HomeAction cell=recycled==null ? new HomeAction(height) : (HomeAction)recycled;
+                cell.bind(e);
+                return cell;
             }
         });
         LinearLayout row=new LinearLayout(getContext());

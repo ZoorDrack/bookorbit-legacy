@@ -125,6 +125,11 @@ final class ReaderProbe {
         int before = firstLine(target), viewport = target.scroll.getHeight();
         target.panels(true);
         layout(target,width,height);
+        for (TextView label : new TextView[]{target.percent,target.chapterTime,target.bookTime}) {
+            if (label.getWidth()==0 || !label.getText().toString().contains("мин")
+                    || label.getLayout().getEllipsisCount(0)!=0)
+                throw new AssertionError("Time clipped or absent: "+label.getText());
+        }
         if (viewport != target.scroll.getHeight() || firstLine(target) != before)
             throw new AssertionError("Opening controls moved the text");
         for (String label : new String[]{"К списку книг", "Поиск по книге", "Закладки", "Переход по книге",
@@ -789,6 +794,8 @@ final class ReaderProbe {
                     bar.getWidth()*(step==0 ? .25f : .65f), bar.getHeight()/2f,0);
             bar.dispatchTouchEvent(event);
             event.recycle();
+            if (step==1 && !pane.bookTime.getText().toString().equals("Книга "+fixture.time.book(bar.getProgress())))
+                throw new AssertionError("Wrong time preview");
             if ((step < 2 || cancel) && (prefs.getInt(POSITION,-1)!=start || !pane.isOpen()))
                 throw new AssertionError("Preview changed the book");
         }
@@ -839,7 +846,9 @@ final class ReaderProbe {
         await("drag and cancel", () -> {
             SeekBar bar = (SeekBar)find(pane,"Переход по книге");
             if (bar.getWidth()==0) return false;
+            String eta=pane.bookTime.getText().toString();
             seek(bar,true,prefs,start);
+            if (!eta.contentEquals(pane.bookTime.getText())) throw new AssertionError("Cancelled time preview");
             if (bar.getProgress()!=start) throw new AssertionError("Slider did not reset");
             seek(bar,false,prefs,start);
             return true;
@@ -938,6 +947,30 @@ final class ReaderProbe {
         ShelfView v=(ShelfView)page();
         if (!title.contentEquals(v.title.getText()) || v.grid.getCount()!=expected || v.getWidth()==0) return null;
         return expected==0 || v.grid.getChildCount()>0 ? v : null;
+    }
+
+    private void checkHomeActions(ShelfView home) {
+        int w=home.getWidth(),h=home.getHeight();
+        float dp=home.getResources().getDisplayMetrics().density;
+        String[] names={"Библиотеки","Скачанные","Выйти"};
+        for (int[] size : new int[][]{{320,480},{480,320},{800,600},{600,960}}) {
+            layout(home,Math.round(dp*size[0]),Math.round(dp*size[1]));
+            GridView grid=home.grid;
+            if (grid.getChildCount()!=3) throw new AssertionError("Missing destinations");
+            for (int i=0;i<3;i++) {
+                LinearLayout cell=(LinearLayout)grid.getChildAt(i);
+                View icon=cell.getChildAt(0);
+                TextView label=(TextView)cell.getChildAt(1);
+                int top=icon.getTop(), bottom=cell.getHeight()-label.getBottom();
+                if (Math.abs(top-bottom)>1 || top<6*dp || label.getTop()-icon.getBottom()<3*dp
+                        || Math.abs(icon.getLeft()+icon.getRight()-cell.getWidth())>1
+                        || !names[i].contentEquals(label.getText()) || label.getLayout().getEllipsisCount(0)!=0
+                        || cell.getBottom()>grid.getHeight() || cell.getRight()>grid.getWidth()
+                        || cell.getHeight()<48*dp || home.reading.getHeight()<=0)
+                    throw new AssertionError(names[i]+" at "+size[0]+" margins "+top+"/"+bottom);
+            }
+        }
+        layout(home,w,h);
     }
 
     private void tabletCatalog(ShelfView view) {
@@ -1114,6 +1147,7 @@ final class ReaderProbe {
             if (menu==null || menu.reading.getCount()!=2 || menu.reading.getChildCount()<1) return false;
             if (!String.valueOf(menu.reading.getChildAt(0).getContentDescription()).contains("37,5"))
                 throw new AssertionError("Missing server progress");
+            checkHomeActions(menu);
             capture(report,menu,360,"HOME");
             return true;
         });

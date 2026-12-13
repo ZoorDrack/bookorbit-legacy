@@ -32,7 +32,8 @@ final class ReaderPane extends FrameLayout {
     private static final int GOLD = 0xffefc480;
     private final int bar;
     private final LinearLayout top, bottom, heading;
-    private final TextView chapter, percent, caption, status;
+    private final TextView chapter, caption, status;
+    final TextView percent, chapterTime, bookTime;
     private final View previous, next, backtrack, progress;
     private final Actions actions;
     private final SeekBar position;
@@ -112,6 +113,15 @@ final class ReaderPane extends FrameLayout {
         meta.addView(caption, fill());
         meta.addView(status);
         bottom.addView(meta);
+        LinearLayout times=row();
+        times.setPadding(dp(16),0,dp(16),dp(8));
+        chapterTime=line(12,CREAM);
+        bookTime=line(12,CREAM);
+        bookTime.setGravity(Gravity.END);
+        times.addView(chapterTime,fill());
+        times.addView(bookTime,fill());
+        times.setVisibility(style.showTime ? VISIBLE : GONE);
+        bottom.addView(times);
         FrameLayout track = new FrameLayout(context);
         track.setBackgroundColor(0xff50645f);
         progress = new View(context);
@@ -319,7 +329,9 @@ final class ReaderPane extends FrameLayout {
         opened = book;
         anchor = at;
         chapter.setText(heading(at));
-        percent.setText("  " + percentage(at) + " · " + mode);
+        String info=style.showTime ? "Книга " + book.time.book(at) : mode;
+        percent.setText("  " + percentage(at) + " · " + info);
+        percent.setContentDescription(percentage(at) + ", " + mode + (style.showTime ? ", " + info : ""));
         if (!tracking) {
             position.setMax(book.text.length());
             position.setProgress(at);
@@ -342,6 +354,11 @@ final class ReaderPane extends FrameLayout {
     private void preview(int at) {
         caption.setText(heading(at));
         status.setText("  " + percentage(at));
+        if (style.showTime) {
+            String estimate=opened.time.chapter(opened.chapters,at);
+            chapterTime.setText(estimate.isEmpty() ? "" : "Глава " + estimate);
+            bookTime.setText("Книга " + opened.time.book(at));
+        }
         progress.setScaleX(ReadingPlace.chapterProgress(opened.chapters, at, opened.text.length()) / 1000f);
     }
 

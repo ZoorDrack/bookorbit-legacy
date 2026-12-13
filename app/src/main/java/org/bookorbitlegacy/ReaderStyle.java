@@ -18,7 +18,7 @@ final class ReaderStyle {
     int theme = PAPER, font = 22, spacing = 125, margin = 18, vertical = 12, indent = DEFAULT_INDENT;
     boolean hyphenate = true, justify = true, keepAwake = true, animate = true;
     int brightness = -1;
-    boolean sans, edge, status = true, paged = true, mirror, volume;
+    boolean sans, edge, status = true, showTime = true, paged = true, mirror, volume;
 
     static ReaderStyle read(SharedPreferences prefs) {
         ReaderStyle s = new ReaderStyle();
@@ -36,6 +36,7 @@ final class ReaderStyle {
         s.sans = prefs.getBoolean("sans", false);
         s.edge = prefs.getBoolean("edge", false);
         s.status = prefs.getBoolean("readerStatus", true);
+        s.showTime = prefs.getBoolean("remainingTime", true);
         s.paged = prefs.getBoolean("pages", true);
         s.mirror = prefs.getBoolean("mirror", false);
         s.keepAwake = prefs.getBoolean("keepAwake", true);
@@ -48,7 +49,7 @@ final class ReaderStyle {
         prefs.edit().putBoolean("hyphenate", hyphenate).putInt("theme", theme).putInt("font", font).putInt("spacing", spacing)
                 .putInt("margin", margin).putInt("vertical", vertical).putInt("indent", indent).putBoolean("justify", justify)
                 .putInt("brightness", brightness).putBoolean("sans", sans).putBoolean("edge", edge)
-                .putBoolean("readerStatus", status).putBoolean("pages", paged)
+                .putBoolean("remainingTime", showTime).putBoolean("readerStatus", status).putBoolean("pages", paged)
                 .putBoolean("keepAwake", keepAwake).putBoolean("pageAnimation", animate)
                 .putBoolean("mirror", mirror).putBoolean("volume", volume).apply();
     }

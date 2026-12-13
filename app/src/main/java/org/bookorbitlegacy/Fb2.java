@@ -34,6 +34,7 @@ final class Fb2 {
     final Fb2Notes notes;
     final Fb2Pictures pictures;
     final Fb2Markup markup;
+    final ReadingTime time;
 
     private Fb2(String text, List<Chapter> chapters, Fb2Positions positions, Fb2Notes notes,
                 Fb2Pictures pictures, Fb2Markup markup) {
@@ -41,6 +42,7 @@ final class Fb2 {
         this.markup = markup;
         this.notes = notes;
         this.text = text;
+        this.time = new ReadingTime(text);
         this.revision = Navigation.revision(text);
         this.chapters = chapters;
         this.positions = positions;
