@@ -5,6 +5,7 @@ local.properties
 *.iml
 *.jks
 *.keystore
+.signing/
 *.apk
 *.aab
 __pycache__/

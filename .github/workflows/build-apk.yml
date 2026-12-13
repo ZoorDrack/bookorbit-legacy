@@ -30,6 +30,22 @@ jobs:
             -bootclasspath "$ANDROID_HOME/platforms/android-19/android.jar:$ANDROID_HOME/build-tools/35.0.0/core-lambda-stubs.jar" \
             -classpath app/build/kitkat/classes.jar \
             app/src/main/java/org/bookorbitlegacy/*.java
+      - name: Restore pinned debug identity
+        id: identity
+        if: github.ref == 'refs/heads/main'
+        env:
+          STORE: ${{ secrets.LEGACY_DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$STORE" ]]; then
+            echo '::warning::NO_SIGNING Secret missing. Run checks without publishing a temporary APK.'
+            exit 0
+          fi
+          umask 077
+          mkdir -p "$HOME/.android"
+          printf '%s' "$STORE" | base64 --decode > "$HOME/.android/debug.keystore"
+          unset STORE
+          echo 'available=true' >> "$GITHUB_OUTPUT"
       - name: Build, test and lint
         run: gradle --no-daemon --continue :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
       - name: Verify installable APK
@@ -38,7 +54,11 @@ jobs:
           apk=app/build/outputs/apk/debug/app-debug.apk
           "$tools/aapt" dump badging "$apk" > build/badging.txt
           grep -Fx "sdkVersion:'19'" build/badging.txt
-          "$tools/apksigner" verify --verbose --min-sdk-version 19 "$apk"
+          "$tools/apksigner" verify --verbose --print-certs --min-sdk-version 19 "$apk" | tee build/signature.txt
+          if [[ "${{ steps.identity.outputs.available }}" == true ]]; then
+            grep -Fx "Signer #1 certificate SHA-256 digest: 75816541c3c5bfdbb58ab42700ca07bd85860ebad0d8325cdf077406af03242a" build/signature.txt
+            echo LEGACY_SIGNED
+          fi
           for root in isrgrootx1.pem isrg-root-x2.pem; do
             unzip -p "$apk" "legacy-ca/$root" | cmp - "app/src/main/resources/legacy-ca/$root"
           done
@@ -51,7 +71,11 @@ jobs:
       - name: Verify KitKat HTTPS on Android 4.4
         timeout-minutes: 9
         run: bash tests/kitkat-ci.sh
+      - name: Remove temporary debug identity
+        if: always()
+        run: rm -f "$HOME/.android/debug.keystore"
       - uses: actions/upload-artifact@v6
+        if: steps.identity.outputs.available == 'true' && success()
         with:
           name: bookorbit-legacy-debug
           path: |
@@ -65,4 +89,5 @@ jobs:
           path: |
             app/build/reports/
             build/badging.txt
+            build/signature.txt
           if-no-files-found: ignore
