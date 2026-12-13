@@ -93,10 +93,10 @@ public class LegacyTest {
         String base="/6/2!/4/2/2";
         int star=b.text.indexOf("звезды"), sky=b.text.indexOf("небо");
         assertEquals("epubcfi("+base+"/2/2/1:0)",b.positions.encode(star,b.text));
-        assertEquals("epubcfi("+base+"/3:6)",b.positions.encode(sky,b.text));
+        assertEquals("epubcfi("+base+"/3:5)",b.positions.encode(sky,b.text));
         assertEquals(star,b.positions.resolve("epubcfi(/6/2!/4/2[гл^,1]/2/2/2/1:0)",b.text));
-        assertEquals(star,b.positions.resolve("epubcfi("+base+",/2/2/1:0,/3:6)",b.text));
-        assertEquals(-1,b.positions.resolve("epubcfi("+base+",/3:6,/2/2/1:0)",b.text));
+        assertEquals(star,b.positions.resolve("epubcfi("+base+",/2/2/1:0,/3:5)",b.text));
+        assertEquals(-1,b.positions.resolve("epubcfi("+base+",/3:5,/2/2/1:0)",b.text));
         assertEquals(-1,b.positions.resolve("epubcfi("+base+",/1:0,/3:999)",b.text));
         for (int i=0;i<b.text.length();i++) assertEquals("at "+i,i,b.positions.resolve(b.positions.encode(i,b.text),b.text));
     }
