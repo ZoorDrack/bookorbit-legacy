@@ -24,6 +24,13 @@ final class AuthProbe {
         if (wrapped.isEmpty() || p.getAll().toString().contains(first))
             throw new AssertionError("Session envelope");
 
+        char[] longToken=new char[512];
+        Arrays.fill(longToken,'X');
+        String opaque=new org.json.JSONObject().put("native",new String(longToken)).toString();
+        if (!SessionVault.load(context).rotate(opaque) || SessionVault.load(context).client()==null
+                || p.getAll().toString().contains(new String(longToken))) throw new AssertionError("Opaque credential");
+        p.edit().putString("wrapped",wrapped).commit();
+
         // A modified server or account must fail before any network request.
         p.edit().putInt("user", 2).apply();
         reject(context);
@@ -56,6 +63,24 @@ final class AuthProbe {
         Context app=runner.getTargetContext();
         SharedPreferences store=app.getSharedPreferences(SessionVault.FILE,Context.MODE_PRIVATE);
         String base="http://10.0.2.2:18097";
+        if (phase.equals("legacy")) {
+            // Assemble the exact RSA-only format written by 0.0.22, then stop this process.
+            char[] chars=new char[64];
+            Arrays.fill(chars,'a');
+            SessionVault.create(app,base,1,new String(chars));
+            String alias=store.getString("alias","");
+            java.security.KeyStore keys=java.security.KeyStore.getInstance("AndroidKeyStore");
+            keys.load(null);
+            javax.crypto.Cipher rsa=javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding");
+            rsa.init(javax.crypto.Cipher.ENCRYPT_MODE,keys.getCertificate(alias).getPublicKey());
+            byte[] binding=java.security.MessageDigest.getInstance("SHA-256")
+                    .digest((base+"\n1\n"+alias).getBytes("UTF-8"));
+            byte[] value=Arrays.copyOf(binding,96);
+            Arrays.fill(value,32,96,(byte)'a');
+            String old=android.util.Base64.encodeToString(rsa.doFinal(value),android.util.Base64.NO_WRAP);
+            if (!store.edit().putString("wrapped",old).commit()) throw new AssertionError("Legacy fixture");
+            return;
+        }
         if (phase.equals("native") || phase.equals("cookie")) {
             Api api=new Api(base);
             api.login(phase.equals("cookie") ? "cookie" : "demo","demo");
@@ -86,7 +111,8 @@ final class AuthProbe {
         if (signedOut) {
             if (api!=null || SessionVault.present(app)) throw new AssertionError("Session survived logout");
         } else {
-            if (api==null || api.libraries().length()!=6 || before.equals(store.getString("wrapped","")))
+            if (api==null || api.libraries().length()!=6 || before.equals(store.getString("wrapped",""))
+                    || !store.getString("wrapped","").startsWith("2."))
                 throw new AssertionError("Cold rotation: "+phase);
             if (phase.equals("logout")) api.logout();
         }

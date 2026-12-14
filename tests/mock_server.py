@@ -106,6 +106,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == 'auth/refresh' and self.command == 'POST' and getattr(self.server, 'expire_login', False):
             if body == {} and not self.headers.get('Authorization'):
                 cookie = self.headers.get('Cookie', '')
+                if not cookie:
+                    print('Demo cookie missing from refresh', flush=True)
                 for before, after in [('c','d'), ('d','e')]:
                     if 'refresh_token=' + before * 64 in cookie and 'unrelated' not in cookie:
                         return self.cookie_session(after, False)

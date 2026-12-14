@@ -67,7 +67,7 @@ timeout 140 adb shell am instrument -w org.bookorbitlegacy.test/org.bookorbitleg
 grep -q KITKAT_TLS_OK "$fixture/report" || { adb logcat -d -s AndroidRuntime:E; exit 1; }
 
 # Separate processes are essential here: restarting the Activity leaves Api.live intact.
-for phase in native restore logout signedOut cookie restore logout signedOut; do
+for phase in native restore logout signedOut cookie restore logout signedOut legacy restore logout signedOut; do
   adb shell am force-stop org.bookorbitlegacy
   timeout 40 adb shell am instrument -w -e cold "$phase" org.bookorbitlegacy.test/org.bookorbitlegacy.KitKatProbe | tee "$fixture/cold"
   grep -q "COLD_SESSION_OK $phase" "$fixture/cold" || { adb logcat -d -s AndroidRuntime:E; exit 1; }

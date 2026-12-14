@@ -20,6 +20,7 @@ final class Api {
     private SessionVault vault;
     private Context storage;
     private long cookieUntil;
+    private HttpCookie persistentCookie;
     private volatile String persistenceProblem;
     private volatile boolean retired, rejected;
     private volatile String token;
@@ -57,7 +58,15 @@ final class Api {
         cookie.setPath(value.getString("path"));
         cookie.setVersion(0);
         cookie.setMaxAge(seconds);
-        cookies.getCookieStore().add(new URI(base+"/api/v1/auth/refresh"),cookie);
+        persistentCookie=cookie;
+    }
+
+    private static boolean validCookieValue(String value) {
+        for (int i=0;i<value.length();i++) {
+            char c=value.charAt(i);
+            if (c<0x21 || c>0x7e || c=='"' || c==',' || c==';' || c=='\\') return false;
+        }
+        return !value.isEmpty();
     }
 
     private HttpCookie refreshCookie() throws Exception {
@@ -74,7 +83,7 @@ final class Api {
 
     private String credential() throws Exception {
         if (refreshToken!=null) return new JSONObject().put("native",refreshToken).toString();
-        HttpCookie cookie=refreshCookie();
+        HttpCookie cookie=persistentCookie;
         if (cookie==null || cookieUntil<=System.currentTimeMillis()) return null;
         return new JSONObject().put("cookie",cookie.getValue()).put("until",cookieUntil)
                 .put("path",cookie.getPath()).put("secure",cookie.getSecure()).toString();
@@ -165,6 +174,7 @@ final class Api {
                     // Local sign-out already completed.
                 } finally {
                     token = refreshToken = null;
+                    persistentCookie=null;
                     cookies.getCookieStore().removeAll();
                 }
             }
@@ -426,7 +436,21 @@ final class Api {
             }
             // Older servers can still issue a cookie instead of native credentials.
             boolean cookieAuth = refreshToken == null && path.startsWith("auth/");
-            if (cookieAuth) {
+            if (cookieAuth && persistentCookie!=null) {
+                // A reconstituted host-only cookie can be dropped by KitKat's CookieManager.
+                // This client builds URLs only from its bound base, with redirects disabled.
+                String allowed=persistentCookie.getPath();
+                String target=uri.getPath();
+                if (("auth/refresh".equals(path) || "auth/logout".equals(path))
+                        && (target.equals(allowed) || target.startsWith(allowed.endsWith("/") ? allowed : allowed+"/"))
+                        && (!persistentCookie.getSecure() || "https".equals(uri.getScheme()))
+                        && System.currentTimeMillis()<cookieUntil && !persistentCookie.hasExpired()) {
+                    String value=persistentCookie.getValue();
+                    if (value==null || !validCookieValue(value))
+                        throw new IOException("Недопустимый формат cookie продления.");
+                    c.setRequestProperty("Cookie","refresh_token="+value);
+                }
+            } else if (cookieAuth) {
                 for (Map.Entry<String,List<String>> h : cookies.get(uri, Collections.<String,List<String>>emptyMap()).entrySet())
                     for (String v : h.getValue()) c.addRequestProperty(h.getKey(), v);
             }
@@ -450,6 +474,7 @@ final class Api {
                     for (String line:h.getValue()) {
                         if (!line.trim().startsWith("refresh_token=")) continue;
                         HttpCookie cookie=refreshCookie();
+                        persistentCookie=cookie;
                         long now=System.currentTimeMillis();
                         cookieUntil=cookie==null ? 0 : now+1000*Math.min(cookie.getMaxAge(),(Long.MAX_VALUE-now)/1000);
                     }
