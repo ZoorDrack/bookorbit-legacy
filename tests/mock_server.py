@@ -66,6 +66,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def cookie_session(self, letter, login):
+        reply = {'accessToken': 'demo-test-token'}
+        if login:
+            reply['user'] = {'id': 1}
+        data = json.dumps(reply).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Set-Cookie', 'refresh_token=' + letter * 64 + '; Path=/api/v1/auth; HttpOnly; Max-Age=3600')
+        if login:
+            self.send_header('Set-Cookie', 'unrelated=unused; Path=/; Max-Age=3600')
+        self.end_headers()
+        self.wfile.write(data)
+
     def route(self):
         path = self.path.removeprefix(PREFIX)
         if self.command in ('POST', 'PUT'):
@@ -80,6 +94,8 @@ class Handler(BaseHTTPRequestHandler):
             if native:
                 body.pop('clientKind')
                 body.pop('deviceLabel', None)
+            if getattr(self.server, 'expire_login', False) and body == {'username':'cookie','password':'demo'}:
+                return self.cookie_session('c', True)
             if body != {'username': 'demo', 'password': 'demo'}:
                 return self.respond({'message': 'Unauthorized'}, 401)
             if getattr(self.server, 'expire_login', False):
@@ -88,6 +104,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({'accessToken': 'expired-demo', 'refreshToken': 'a' * 64, 'user': {'id': 1}})
             return self.respond({'accessToken': 'demo-test-token', 'user': {'id': 1, 'username': 'demo'}})
         if path == 'auth/refresh' and self.command == 'POST' and getattr(self.server, 'expire_login', False):
+            if body == {} and not self.headers.get('Authorization'):
+                cookie = self.headers.get('Cookie', '')
+                for before, after in [('c','d'), ('d','e')]:
+                    if 'refresh_token=' + before * 64 in cookie and 'unrelated' not in cookie:
+                        return self.cookie_session(after, False)
             if body not in ({'refreshToken': 'a' * 64}, {'refreshToken': 'b' * 64}) or self.headers.get('Cookie') or self.headers.get('Authorization'):
                 return self.respond({'message': 'Invalid refresh'}, 401)
             return self.respond({'accessToken': 'demo-test-token',

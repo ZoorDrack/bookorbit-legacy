@@ -1,6 +1,12 @@
 package org.bookorbitlegacy;
 
+import android.app.Instrumentation;
 import android.content.Context;
+import android.content.Intent;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ScrollView;
 import android.content.SharedPreferences;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
@@ -43,6 +49,48 @@ final class AuthProbe {
         replacement.logout();
         if (!p.getAll().isEmpty() || Api.restore(context)!=null)
             throw new AssertionError("Logout must clear persisted state immediately");
+    }
+
+    // Each phase runs in a new OS process after am force-stop. No surviving static Api.
+    static void process(Instrumentation runner,String phase) throws Exception {
+        Context app=runner.getTargetContext();
+        SharedPreferences store=app.getSharedPreferences(SessionVault.FILE,Context.MODE_PRIVATE);
+        String base="http://10.0.2.2:18097";
+        if (phase.equals("native") || phase.equals("cookie")) {
+            Api api=new Api(base);
+            api.login(phase.equals("cookie") ? "cookie" : "demo","demo");
+            if (!api.remember(app)) throw new AssertionError("Session was not persisted: "+phase);
+            String record=store.getAll().toString();
+            if (record.contains("demo-test-token") || record.contains("unused") || record.contains("cccccccccccccccc"))
+                throw new AssertionError("Unprotected session metadata");
+            return;
+        }
+        String before=store.getString("wrapped","");
+        boolean signedOut=phase.equals("signedOut");
+        MainActivity activity=(MainActivity)runner.startActivitySync(new Intent(app,MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        boolean[] ready={false};
+        for (int i=0;i<100 && !ready[0];i++) {
+            runner.runOnMainSync(() -> {
+                View screen=((ViewGroup)activity.findViewById(android.R.id.content)).getChildAt(0);
+                if (signedOut) ready[0]=screen instanceof ScrollView;
+                else if (screen instanceof ShelfView) {
+                    ShelfView shelf=(ShelfView)screen;
+                    ready[0]=shelf.reading!=null && shelf.reading.getCount()==2;
+                }
+            });
+            if (!ready[0]) SystemClock.sleep(80);
+        }
+        if (!ready[0]) throw new AssertionError("Startup screen: "+phase);
+        Api api=Api.restore(app);
+        if (signedOut) {
+            if (api!=null || SessionVault.present(app)) throw new AssertionError("Session survived logout");
+        } else {
+            if (api==null || api.libraries().length()!=6 || before.equals(store.getString("wrapped","")))
+                throw new AssertionError("Cold rotation: "+phase);
+            if (phase.equals("logout")) api.logout();
+        }
+        runner.runOnMainSync(activity::finish);
     }
 
     private static void reject(Context context) throws Exception {

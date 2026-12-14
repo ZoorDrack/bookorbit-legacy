@@ -18,6 +18,9 @@ final class Api {
     // A single shared instance also serializes refreshes across Activity recreation.
     private static Api live;
     private SessionVault vault;
+    private Context storage;
+    private long cookieUntil;
+    private volatile String persistenceProblem;
     private volatile boolean retired, rejected;
     private volatile String token;
     private volatile String refreshToken;
@@ -30,19 +33,65 @@ final class Api {
         base = ServerAddress.normalize(address);
     }
 
-    Api(String base, int userId, String refreshToken, SessionVault vault) throws IOException {
+    Api(String base,int userId,String secret,SessionVault vault) throws Exception {
         this(base);
-        this.userId = userId;
-        this.refreshToken = refreshToken;
-        this.vault = vault;
+        this.userId=userId;
+        this.vault=vault;
+        if (!secret.startsWith("{")) {
+            refreshToken=secret; // Earlier native session.
+            return;
+        }
+        JSONObject value=new JSONObject(secret);
+        if (value.has("native")) {
+            refreshToken=value.getString("native");
+            return;
+        }
+        cookieUntil=value.getLong("until");
+        long seconds=(cookieUntil-System.currentTimeMillis())/1000;
+        if (seconds<=0) {
+            rejected=true;
+            return;
+        }
+        HttpCookie cookie=new HttpCookie("refresh_token",value.getString("cookie"));
+        cookie.setSecure(value.getBoolean("secure"));
+        cookie.setPath(value.getString("path"));
+        cookie.setVersion(0);
+        cookie.setMaxAge(seconds);
+        cookies.getCookieStore().add(new URI(base+"/api/v1/auth/refresh"),cookie);
     }
+
+    private HttpCookie refreshCookie() throws Exception {
+        URI target=new URI(base+"/api/v1/auth/refresh");
+        for (HttpCookie cookie:cookies.getCookieStore().get(target)) {
+            String path=cookie.getPath();
+            if ("refresh_token".equals(cookie.getName()) && !cookie.hasExpired()
+                    && (!cookie.getSecure() || "https".equals(target.getScheme()))
+                    && path!=null && target.getPath().startsWith(path)
+                    && cookie.getMaxAge()>0 && !cookie.getDiscard()) return cookie;
+        }
+        return null;
+    }
+
+    private String credential() throws Exception {
+        if (refreshToken!=null) return new JSONObject().put("native",refreshToken).toString();
+        HttpCookie cookie=refreshCookie();
+        if (cookie==null || cookieUntil<=System.currentTimeMillis()) return null;
+        return new JSONObject().put("cookie",cookie.getValue()).put("until",cookieUntil)
+                .put("path",cookie.getPath()).put("secure",cookie.getSecure()).toString();
+    }
+
+    String persistenceProblem() { return persistenceProblem; }
 
     // No network on startup. A cold session refreshes on its first authenticated call.
     static synchronized Api restore(Context context) {
         if (live == null) {
             try {
                 SessionVault saved = SessionVault.load(context);
-                if (saved != null) live = saved.client();
+                if (saved != null) {
+                    Api client=saved.client();
+                    client.storage=context.getApplicationContext();
+                    live=client;
+                }
             } catch (Exception unavailable) {
                 // A locked or temporarily unavailable keystore must not erase the session.
                 return null;
@@ -57,14 +106,40 @@ final class Api {
             if (live == this) return vault != null;
             if (live != null) live.logout();
             SessionVault.clear(context);
-            live = this;
-            if (refreshToken == null) return false;
-            try {
-                vault = SessionVault.create(context, base, userId, refreshToken);
-                return true;
-            } catch (Exception unavailable) {
-                return false; // Remain signed in for the life of this process.
+            live=this;
+            storage=context.getApplicationContext();
+            return persist();
+        }
+    }
+
+    // Only the active instance may replace an envelope. A failed write is retried
+    // with a fresh key, then again at the next successful token rotation.
+    private boolean persist() {
+        try {
+            String secret=credential();
+            if (secret==null) {
+                if (vault!=null) vault.clear();
+                vault=null;
+                persistenceProblem="Сервер не выдал постоянный токен продления. Вход действует до закрытия приложения.";
+                return false;
             }
+            if (vault!=null) {
+                try {
+                    if (vault.rotate(secret)) {
+                        persistenceProblem=null;
+                        return true;
+                    }
+                } catch (Exception unavailable) { /* Replace a broken key below. */ }
+            }
+            if (live!=this || storage==null) return false;
+            SessionVault previous=vault;
+            vault=SessionVault.create(storage,base,userId,secret);
+            if (previous!=null) previous.retireKey();
+            persistenceProblem=null;
+            return true;
+        } catch (Exception unavailable) {
+            persistenceProblem="Android не смог сохранить вход. Проверь защищённое хранилище устройства.";
+            return false;
         }
     }
 
@@ -129,16 +204,7 @@ final class Api {
                 acceptTokens(object(request("POST", "auth/refresh", input, false, JSON)));
                 synchronized (Api.class) {
                     checkSession();
-                    if (vault != null) {
-                        try {
-                            if (!vault.rotate(refreshToken)) throw new IOException();
-                        } catch (Exception unavailable) {
-                            // The old credential has already been consumed. Keep
-                            // the new one in memory, never save it in plaintext.
-                            vault.clear();
-                            vault = null;
-                        }
-                    }
+                    if (live==this) persist();
                 }
             } catch (HttpError refused) {
                 if (refused.code != 401 && refused.code != 403) throw refused;
@@ -295,7 +361,7 @@ final class Api {
         }
         if (auth) {
             checkSession();
-            if (token == null && refreshToken != null) refresh(null);
+            if (token == null && (refreshToken != null || cookieUntil>0)) refresh(null);
         }
         String originalToken = token;
         try {
@@ -377,7 +443,18 @@ final class Api {
                 }
             }
             int code = c.getResponseCode();
-            if (cookieAuth && code >= 200 && code < 300) cookies.put(uri, c.getHeaderFields());
+            if (cookieAuth && code>=200 && code<300) {
+                cookies.put(uri,c.getHeaderFields());
+                for (Map.Entry<String,List<String>> h:c.getHeaderFields().entrySet()) {
+                    if (!"Set-Cookie".equalsIgnoreCase(h.getKey())) continue;
+                    for (String line:h.getValue()) {
+                        if (!line.trim().startsWith("refresh_token=")) continue;
+                        HttpCookie cookie=refreshCookie();
+                        long now=System.currentTimeMillis();
+                        cookieUntil=cookie==null ? 0 : now+1000*Math.min(cookie.getMaxAge(),(Long.MAX_VALUE-now)/1000);
+                    }
+                }
+            }
             if (code < 200 || code >= 300) throw new HttpError(code, method, path);
             if (path.endsWith("/sessions") && code != 204) throw new HttpError(code, method, path);
             boolean book = path.endsWith("/download") || path.endsWith("/serve");

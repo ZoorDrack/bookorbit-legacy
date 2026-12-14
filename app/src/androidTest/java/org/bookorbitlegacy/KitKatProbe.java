@@ -15,7 +15,10 @@ import javax.net.ssl.SSLException;
 
 /** CI only. No test authority or endpoint is included in the application APK. */
 public final class KitKatProbe extends Instrumentation {
+    private String phase;
+
     @Override public void onCreate(Bundle args) {
+        phase=args==null ? null : args.getString("cold");
         super.onCreate(args);
         start();
     }
@@ -133,6 +136,12 @@ public final class KitKatProbe extends Instrumentation {
         Bundle report = new Bundle();
         try {
             if (android.os.Build.VERSION.SDK_INT != 19) throw new AssertionError("Expected API 19");
+            if (phase!=null) {
+                AuthProbe.process(this,phase);
+                report.putString("result","COLD_SESSION_OK "+phase);
+                finish(-1,report);
+                return;
+            }
             KeyStore ca = KeyStore.getInstance(KeyStore.getDefaultType());
             ca.load(null, null);
             try (InputStream input = getContext().getAssets().open("probe-ca.pem")) {

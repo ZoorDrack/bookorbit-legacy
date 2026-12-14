@@ -73,15 +73,42 @@ public final class MainActivity extends Activity {
         prefs = getSharedPreferences("legacy", MODE_PRIVATE);
         updateBackground();
         scope = prefs.getString("scope", "");
+        restoreLogin();
+    }
+
+    private void restoreLogin() {
         busy=true;
         setContentView(new ProgressBar(this),new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.CENTER));
         new Thread(() -> {
-            Api restored=Api.restore(getApplicationContext());
+            Context app=getApplicationContext();
+            Api first=Api.restore(app);
+            // The keystore service can start later than the launcher after a reboot.
+            for (int wait:new int[]{200,600,1200}) {
+                if (first!=null || !SessionVault.present(app)) break;
+                SystemClock.sleep(wait);
+                first=Api.restore(app);
+            }
+            Api restored=first;
+            boolean unavailable=restored==null && SessionVault.present(app);
             runOnUiThread(() -> {
                 if (destroyed) return;
                 busy=false;
+                if (unavailable) {
+                    appDialog().setTitle("Не удалось восстановить вход")
+                            .setMessage("Android не открыл сохранённый сеанс. Разблокируй устройство и повтори попытку. Данные входа сохранены.")
+                            .setPositiveButton("Повторить",(d,w) -> restoreLogin())
+                            .setNegativeButton("Войти заново",(d,w) -> loginScreen())
+                            .setNeutralButton("Скачанные",(d,w) -> offline())
+                            .setOnCancelListener(d -> finish()).show();
+                    return;
+                }
                 api=restored;
-                if (api!=null) scope=scopeKey(api.base,api.userId);
+                if (api!=null) {
+                    scope=scopeKey(api.base,api.userId);
+                    // The process may have stopped between saving the session and updating the UI.
+                    if (!scope.equals(prefs.getString("scope","")))
+                        prefs.edit().putString("scope",scope).putString("server",api.base).apply();
+                }
                 bindSessions();
                 home();
             });
@@ -358,7 +385,7 @@ public final class MainActivity extends Activity {
         items.add(new ShelfView.Entry(LoginSymbol.LOGOUT, "Выйти из аккаунта", prefs.getString("username",""), "", ready(this::confirmLogout)));
         ShelfView menu = new ShelfView(this, "Главное меню", api.base, null, null, "", 0, null, items, "");
         menu.homeTools(ready(this::statistics),ready(this::chooseTheme));
-        menu.footer("BookOrbit Legacy 0.0.22" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
+        menu.footer("BookOrbit Legacy 0.0.23" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
         showShelf("home", menu);
         ReadingShelf.attach(menu,api,prefs,scope,(bookId,fileId,label) -> {
             if (busy || root!=menu || !"home".equals(screen)) return;
@@ -442,7 +469,8 @@ public final class MainActivity extends Activity {
                 prefs.edit().putString("scope", scope).putString("server", api.base).putString("username", u).apply();
                 password.setText("");
                 home();
-                if (!saved) message("Не удалось защитить вход на устройстве. После завершения приложения потребуется войти снова.");
+                if (!saved) appDialog().setTitle("Вход не сохранён")
+                        .setMessage(connection.persistenceProblem()).setPositiveButton("Понятно",null).show();
             });
             if (connection.base.startsWith("http://")) {
                 appDialog().setTitle("Незашифрованный HTTP")
