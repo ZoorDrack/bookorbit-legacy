@@ -62,6 +62,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk | tee "$fixture/update"
 grep -q Success "$fixture/update"
 if [[ -n "${LEGACY_DEBUG_STORE:-}" ]]; then echo PINNED_UPDATE_OK; fi
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+# A slow build can outlast the AVD display timeout before the first reader opens.
+# Keep only this disposable emulator awake for focus and session lifecycle tests.
+adb shell svc power stayon true
 adb shell input keyevent 82
 timeout 140 adb shell am instrument -w org.bookorbitlegacy.test/org.bookorbitlegacy.KitKatProbe | tee "$fixture/report"
 grep -q KITKAT_TLS_OK "$fixture/report" || { adb logcat -d -s AndroidRuntime:E; exit 1; }

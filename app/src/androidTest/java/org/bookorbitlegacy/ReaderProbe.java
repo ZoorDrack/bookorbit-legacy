@@ -36,7 +36,14 @@ final class ReaderProbe {
             if (done[0]) return;
             SystemClock.sleep(60);
         } while (SystemClock.uptimeMillis() < end);
-        throw new AssertionError("Reader timed out at " + stage);
+        String[] state={""};
+        test.runOnMainSync(() -> {
+            View view=page();
+            state[0]=(view==null ? "none" : view.getClass().getSimpleName())
+                    +" focus="+activity.hasWindowFocus()
+                    +" screen="+((android.os.PowerManager)activity.getSystemService(Context.POWER_SERVICE)).isScreenOn();
+        });
+        throw new AssertionError("Reader timed out at " + stage+" "+state[0]);
     }
 
     private View page() {
@@ -1200,7 +1207,9 @@ final class ReaderProbe {
             if (saved.endProgress==null || saved.progressDelta==null)
                 throw new AssertionError("Missing reader progress");
             double expected=100.0*prefs.getInt(POSITION,-1)/fixture.text.length();
-            if (Math.abs(saved.endProgress-expected)<0.0001) captured=true;
+            // The final session opened beyond halfway, then used undo, TOC and search.
+            if (Math.abs(saved.endProgress-expected)<0.0001 && saved.progressDelta<0
+                    && saved.endProgress-saved.progressDelta>50) captured=true;
         }
         if (!captured) throw new AssertionError("Reader session does not match the saved position");
         final int[] full = new int[1];
