@@ -81,9 +81,12 @@ public final class KitKatProbe extends Instrumentation {
     private void checkSessions(Api demo) throws Exception {
         String scope = "test-stats";
         SessionQueue offline = new SessionQueue(getTargetContext(), scope, null);
-        ReadingSession session = new ReadingSession(42, offline);
+        double[] progress = {37.2};
+        ReadingSession session = new ReadingSession(42, offline, () -> progress[0]);
         session.resume(0, System.currentTimeMillis() - 150000);
+        progress[0] = 40;
         session.checkpoint(60000);
+        progress[0] = 42.8;
         session.pause(90000);
         offline.flush();
         if (offline.count() != 1) throw new AssertionError("Offline checkpoint duplication");
@@ -92,10 +95,10 @@ public final class KitKatProbe extends Instrumentation {
         SessionQueue online = new SessionQueue(getTargetContext(), scope, snapshot -> {
             demo.sendSession(snapshot);
             if (sent.get(0) == 0) {
-                sent.set(0, snapshot.seconds);
                 // Simulate closing the book after a POST but before its acknowledgement.
-                offline.save(new ReadingSession.Snapshot(snapshot.id,42,snapshot.start,snapshot.end+30000,120));
-            } else sent.set(1, snapshot.seconds);
+                offline.save(new ReadingSession.Snapshot(snapshot.id,42,snapshot.start,snapshot.end+30000,120,31.0,-6.2));
+                sent.set(0, snapshot.endProgress==42.8 && snapshot.progressDelta==5.6 ? snapshot.seconds : -1);
+            } else sent.set(1, snapshot.endProgress==31.0 && snapshot.progressDelta==-6.2 ? snapshot.seconds : -1);
         });
         online.flush();
         for (int i=0; i<100 && sent.get(0)==0; i++) android.os.SystemClock.sleep(50);
@@ -161,7 +164,7 @@ public final class KitKatProbe extends Instrumentation {
             report.putString("pictures",new ReaderProbe(this).checkIllustrations(report));
             new ReaderProbe(this).checkNotes();
             new ReaderProbe(this).check(new java.io.File(getTargetContext().getCacheDir(), "probe.fb2"), fixture, report);
-            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK SESSIONS_OK NAVIGATION_OK NOTES_OK IMAGES_OK TYPOGRAPHY_OK KITKAT_READER_OK LAYOUTS_24_OK PAGES_100_OK AUTO_5S_OK IME_RESIZE_OK LOGIN_UI_OK LAUNCHER_OK STYLE_OK JUSTIFY_OK SLIDER_OK SETTINGS_SLIDERS_OK TURN_MENU_OK HYPHENS_OK CHAPTER_BREAK_OK SCREEN_OK AUTO_DEFAULT_OK AUTH_RESTORE_OK OFFLINE_SYNC_OK SWIPE_OK READING_TIME_OK COMPACT_TIME_OK HOME_ACTIONS_OK RELATIVE_LIGHT_OK APP_THEME_OK STATS_OK HOME_OK SHELVES_OK " + cipher + " SNI verified, untrusted CA rejected");
+            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK SESSIONS_OK SESSION_PROGRESS_OK NAVIGATION_OK NOTES_OK IMAGES_OK TYPOGRAPHY_OK KITKAT_READER_OK LAYOUTS_24_OK PAGES_100_OK AUTO_5S_OK IME_RESIZE_OK LOGIN_UI_OK LAUNCHER_OK STYLE_OK JUSTIFY_OK SLIDER_OK SETTINGS_SLIDERS_OK TURN_MENU_OK HYPHENS_OK CHAPTER_BREAK_OK SCREEN_OK AUTO_DEFAULT_OK AUTH_RESTORE_OK OFFLINE_SYNC_OK SWIPE_OK READING_TIME_OK COMPACT_TIME_OK HOME_ACTIONS_OK RELATIVE_LIGHT_OK APP_THEME_OK STATS_OK HOME_OK SHELVES_OK " + cipher + " SNI verified, untrusted CA rejected");
             finish(-1, report);
         } catch (Throwable ex) {
             report.putString("failure", android.util.Log.getStackTraceString(ex));

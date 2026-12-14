@@ -1192,6 +1192,17 @@ final class ReaderProbe {
         SessionQueue offline = new SessionQueue(app, "demo", null);
         if (offline.count() == 0 || new SessionQueue(app, "other", null).count() != 0)
             throw new AssertionError("Session missing or leaked across profiles");
+        SharedPreferences batch=app.getSharedPreferences("sessions_demo",Context.MODE_PRIVATE);
+        boolean captured=false;
+        for (java.util.Map.Entry<String,?> entry:batch.getAll().entrySet()) {
+            ReadingSession.Snapshot saved=ReadingSession.Snapshot.decode(entry.getKey(),(String)entry.getValue());
+            if (saved.fileId!=42) continue;
+            if (saved.endProgress==null || saved.progressDelta==null)
+                throw new AssertionError("Missing reader progress");
+            double expected=100.0*prefs.getInt(POSITION,-1)/fixture.text.length();
+            if (Math.abs(saved.endProgress-expected)<0.0001) captured=true;
+        }
+        if (!captured) throw new AssertionError("Reader session does not match the saved position");
         final int[] full = new int[1];
         final EditText[] password = new EditText[1];
         await("login fields", () -> {

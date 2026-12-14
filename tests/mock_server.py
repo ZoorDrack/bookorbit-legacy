@@ -24,7 +24,14 @@ class DemoProgress:
         self.sessions = {}
 
     def record(self, body):
-        if set(body) != {'sessionId', 'startedAt', 'endedAt', 'durationSeconds', 'sessionType', 'source'}:
+        required = {'sessionId', 'startedAt', 'endedAt', 'durationSeconds', 'sessionType', 'source'}
+        if set(body) == required | {'endProgress', 'progressDelta'}:
+            reached, change = body['endProgress'], body['progressDelta']
+            if (type(reached) not in (int, float) or type(change) not in (int, float)
+                    or not 0 <= reached <= 100 or not -100 <= change <= 100
+                    or not -0.0001 <= reached - change <= 100.0001):
+                raise ValueError()
+        elif set(body) != required:
             raise ValueError()
         key = str(UUID(body['sessionId']))
         start, end = [datetime.fromisoformat(body[k].replace('Z', '+00:00')) for k in ('startedAt', 'endedAt')]
@@ -32,7 +39,9 @@ class DemoProgress:
         if (body['source'] != 'android' or body['sessionType'] != 'read' or type(seconds) is not int
                 or not 10 <= seconds <= (end-start).total_seconds()):
             raise ValueError()
-        self.sessions[key] = max(seconds, self.sessions.get(key, 0))
+        previous = self.sessions.get(key)
+        if previous is None or seconds > previous['durationSeconds']:
+            self.sessions[key] = body
 
     def entry(self):
         return dict(fileId=42, percentage=self.percent, updatedAt=self.stamp,

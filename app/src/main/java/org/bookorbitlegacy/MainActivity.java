@@ -131,8 +131,10 @@ public final class MainActivity extends Activity {
     }
 
     private void startReading() {
-        if (sessions == null || current == null) return;
-        reading = new ReadingSession(current.fileId, sessions);
+        if (sessions == null || current == null || book == null) return;
+        // Only committed UTF-16 offsets, never a seek preview or a page under the finger.
+        Fb2 opened = book;
+        reading = new ReadingSession(current.fileId, sessions, () -> percent(opened, offset));
         updateClock(hasWindowFocus());
     }
 
@@ -385,7 +387,7 @@ public final class MainActivity extends Activity {
         items.add(new ShelfView.Entry(LoginSymbol.LOGOUT, "Выйти из аккаунта", prefs.getString("username",""), "", ready(this::confirmLogout)));
         ShelfView menu = new ShelfView(this, "Главное меню", api.base, null, null, "", 0, null, items, "");
         menu.homeTools(ready(this::statistics),ready(this::chooseTheme));
-        menu.footer("BookOrbit Legacy 0.0.23" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
+        menu.footer("BookOrbit Legacy 0.0.24" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
         showShelf("home", menu);
         ReadingShelf.attach(menu,api,prefs,scope,(bookId,fileId,label) -> {
             if (busy || root!=menu || !"home".equals(screen)) return;

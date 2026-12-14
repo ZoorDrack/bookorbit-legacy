@@ -283,6 +283,9 @@ final class Api {
                 .put("startedAt", ReadingSession.Snapshot.utc(s.start))
                 .put("endedAt", ReadingSession.Snapshot.utc(s.end))
                 .put("durationSeconds", s.seconds).put("sessionType", "read").put("source", "android");
+        if (s.endProgress != null) {
+            body.put("endProgress", s.endProgress).put("progressDelta", s.progressDelta);
+        }
         call("POST", "books/files/" + s.fileId + "/sessions", body, true, true);
     }
 

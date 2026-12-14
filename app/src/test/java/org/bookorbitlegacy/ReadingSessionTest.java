@@ -10,7 +10,8 @@ import static org.junit.Assert.*;
 
 public class ReadingSessionTest {
     private final List<ReadingSession.Snapshot> writes = new ArrayList<>();
-    private final ReadingSession clock = new ReadingSession(42, writes::add);
+    private double position = 37.2;
+    private final ReadingSession clock = new ReadingSession(42, writes::add, () -> position);
 
     @Test public void shortViewAndRepeatedPauseCannotAddTime() {
         clock.resume(100, 0);
@@ -66,7 +67,51 @@ public class ReadingSessionTest {
         assertNotEquals(writes.get(0).id, writes.get(1).id);
     }
 
-    @Test public void retryUsesSameFileAndSessionWithoutProgress() throws Exception {
+    @Test public void sameSessionTracksNetChangeThroughCheckpointsAndBackwardsJumps() {
+        clock.resume(0, 1000);
+        position = 42.8;
+        clock.checkpoint(60000);
+        position = 80;
+        clock.pause(70000);
+        clock.resume(82000, 83000);
+        position = 33.333333;
+        clock.pause(102000);
+        assertEquals(3, writes.size());
+        assertEquals(5.6, writes.get(0).progressDelta, 0);
+        assertEquals(42.8, writes.get(0).endProgress, 0);
+        assertEquals(42.8, writes.get(1).progressDelta, 0);
+        ReadingSession.Snapshot last = writes.get(2);
+        assertEquals(writes.get(0).id, last.id);
+        assertEquals(90, last.seconds);
+        assertEquals(-3.8667, last.progressDelta, 0);
+        assertEquals(33.333333, last.endProgress, 0);
+    }
+
+    @Test public void noMovementIsZeroAndNewSessionStartsFromCurrentPage() {
+        clock.resume(0, 0);
+        clock.checkpoint(ReadingSession.IDLE);
+        assertEquals(0, writes.get(0).progressDelta, 0);
+        position = 50;
+        clock.activity(400000, 400000);
+        position = 0;
+        clock.pause(420000);
+        assertEquals(-50, writes.get(1).progressDelta, 0);
+        assertEquals(0, writes.get(1).endProgress, 0);
+        clock.resume(820000, 820000);
+        position = 100;
+        clock.pause(840000);
+        assertEquals(100, writes.get(2).progressDelta, 0);
+        assertNotEquals(writes.get(1).id, writes.get(2).id);
+    }
+
+    @Test public void rejectIncompleteAndInvalidStoredPercentages() {
+        String id = UUID.randomUUID().toString();
+        for (String invalid : new String[]{"101:1","NaN:2","32:Infinity","12:20","44","11:"})
+            assertThrows(IllegalArgumentException.class, () ->
+                    ReadingSession.Snapshot.decode(id,"42:0:16500:15:"+invalid));
+    }
+
+    @Test public void retryUsesOriginalPercentagesAndLegacyRecordsStayTimeOnly() throws Exception {
         try (MockWebServer server = new MockWebServer()) {
             server.start();
             server.enqueue(new MockResponse().setBody("{\"accessToken\":\"mock\",\"user\":{\"id\":2}}"));
@@ -77,7 +122,7 @@ public class ReadingSessionTest {
             api.login("demo", "demo");
             server.takeRequest();
             String id = UUID.randomUUID().toString();
-            ReadingSession.Snapshot s = new ReadingSession.Snapshot(id,42,0,16500,15);
+            ReadingSession.Snapshot s = new ReadingSession.Snapshot(id,42,0,16500,15,42.8,5.6);
             assertEquals(503, assertThrows(Api.HttpError.class, () -> api.sendSession(s)).code);
             assertEquals(200, assertThrows(Api.HttpError.class, () -> api.sendSession(s)).code);
             api.sendSession(ReadingSession.Snapshot.decode(id, s.encode()));
@@ -87,7 +132,9 @@ public class ReadingSessionTest {
                 assertEquals("POST", r.getMethod());
                 assertEquals("Bearer mock", r.getHeader("Authorization"));
                 JSONObject data = new JSONObject(r.getBody().readUtf8());
-                assertEquals(6, data.length());
+                assertEquals(8, data.length());
+                assertEquals(42.8, data.getDouble("endProgress"), 0);
+                assertEquals(5.6, data.getDouble("progressDelta"), 0);
                 assertEquals(id, data.getString("sessionId"));
                 assertEquals(15, data.getInt("durationSeconds"));
                 assertEquals("1970-01-01T00:00:00.000Z", data.getString("startedAt"));
@@ -95,6 +142,13 @@ public class ReadingSessionTest {
                 assertEquals("android", data.getString("source"));
                 assertEquals("read", data.getString("sessionType"));
             }
+            server.enqueue(new MockResponse().setResponseCode(204));
+            ReadingSession.Snapshot old = ReadingSession.Snapshot.decode(UUID.randomUUID().toString(),"42:0:16500:15");
+            assertEquals("42:0:16500:15", old.encode());
+            api.sendSession(old);
+            JSONObject legacy = new JSONObject(server.takeRequest().getBody().readUtf8());
+            assertEquals(6, legacy.length());
+            assertFalse(legacy.has("endProgress") || legacy.has("progressDelta"));
         }
     }
 }

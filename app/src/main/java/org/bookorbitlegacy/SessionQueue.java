@@ -2,11 +2,13 @@ package org.bookorbitlegacy;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** A private outbox per server and user. No credentials, book text or reading positions. */
+/** A private outbox per server and user. Only time and session percentages, never text or CFI. */
 final class SessionQueue implements ReadingSession.Sink {
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private final SharedPreferences pending;
@@ -69,12 +71,26 @@ final class SessionQueue implements ReadingSession.Sink {
             problem = "ошибка сохранения";
             return;
         }
+        // SharedPreferences has no ordering. Replay older sessions before newer ones.
+        ArrayList<ReadingSession.Snapshot> ordered = new ArrayList<>();
         for (Map.Entry<String,?> entry : batch.entrySet()) {
-            if (stopped) return;
-            String id = entry.getKey();
-            String data = (String)entry.getValue();
             try {
-                upload.send(ReadingSession.Snapshot.decode(id, data));
+                if (!(entry.getValue() instanceof String)) throw new IllegalArgumentException();
+                ordered.add(ReadingSession.Snapshot.decode(entry.getKey(), (String)entry.getValue()));
+            } catch (IllegalArgumentException damaged) {
+                problem = "ошибка данных";
+            }
+        }
+        Collections.sort(ordered, (a,b) -> Long.compare(a.end,b.end));
+        for (ReadingSession.Snapshot snapshot : ordered) {
+            if (stopped) return;
+            String id = snapshot.id;
+            String data = (String)batch.get(id);
+            synchronized (pending) {
+                if (data == null || !data.equals(pending.getString(id, null))) continue;
+            }
+            try {
+                upload.send(snapshot);
                 synchronized (pending) {
                     // A close or a newer checkpoint can arrive while a POST is in flight.
                     if (data.equals(pending.getString(id, null))) pending.edit().remove(id).apply();
