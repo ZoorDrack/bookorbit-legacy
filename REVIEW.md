@@ -1,5 +1,11 @@
 # Обзор BookOrbit Legacy
 
+## Главная полка в 0.0.26
+
+[Выборка BookOrbit v3.12.0](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/dashboard/dashboard.repository.ts) допускает прогресс строго между 0 и 100. На карточке с одной цифрой после запятой 99,95 % уже отображается как 100,0 %. [ReadingShelf](app/src/main/java/org/bookorbitlegacy/ReadingShelf.java) применяет одно округление к подписи, шкале и фильтру. При сравнении позиций используется исходное значение. Подтверждённое завершение исключает старую локальную карточку того же файла. Если в ответе нет книги, её отсутствие само по себе не отменяет незавершённое офлайн-чтение.
+
+[Сборка № 46](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49466367297) для `56f1b46` прошла 76 JVM-тестов и Android Lint с 33 предупреждениями без ошибок. На эмуляторе Android 4.4.2 среди шести тестовых карточек видны только две книги FB2 с прогрессом 37,5 % и 61,3 %. Проверены повторное чтение, отдельные профили и установка обновления с прежней подписью. SHA-256 [файла APK в архиве](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49466367297/artifacts/16844088992) — `1e2c940dbb9bd8cf69c9d60a0cb89042308b521b0897ae18f1f2066fb1e1130b`.
+
 ## Страницы Android в 0.0.25
 
 В [Android-клиенте a55eaa1](https://github.com/deranjer/bookorbit-android/blob/a55eaa13d8ba27cd143dda882836ed35a4dc923f/app/src/main/assets/reader/foliate/view.js#L586) Foliate кодирует весь видимый диапазон. [Веб-читалка v3.12.0](https://github.com/bookorbit/bookorbit/blob/v3.12.0/client/public/assets/foliate/view.js#L465) сворачивает диапазон в точку. Если абзац или заголовок полностью виден, граница страницы может указывать на элемент без суффикса `:смещение`. В 0.0.24 отсутствие смещения хотя бы у одной границы приводило к приблизительному переходу и блокировало обе формы отправки.
