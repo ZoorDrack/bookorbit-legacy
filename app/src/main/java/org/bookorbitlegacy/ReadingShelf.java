@@ -4,9 +4,11 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -27,6 +29,11 @@ final class ReadingShelf {
             this.percent=percent;
             this.local=local;
         }
+    }
+
+    static final class Cards {
+        final LinkedHashMap<Integer,Item> active=new LinkedHashMap<>();
+        final Set<Integer> finished=new HashSet<>();
     }
 
     private static final int LIMIT=50;
@@ -53,20 +60,18 @@ final class ReadingShelf {
 
     private void refresh() {
         long request=++generation;
-        display(load(prefs,scope),true,false);
+        display(load(prefs,scope).books,true,false);
         Handler ui=new Handler(Looper.getMainLooper());
         new Thread(() -> {
             try {
-                List<Item> result=parse(client.continueReading());
+                Cards result=parse(client.continueReading());
                 ui.post(() -> {
                     if (request!=generation || !scope.equals(prefs.getString("scope",""))) return;
-                    List<Item> books=merge(load(prefs,scope),result);
-                    save(prefs,scope,books);
-                    display(books,false,false);
+                    display(update(prefs,scope,result),false,false);
                 });
             } catch (Exception unavailable) {
                 ui.post(() -> {
-                    if (request==generation) display(load(prefs,scope),false,true);
+                    if (request==generation) display(load(prefs,scope).books,false,true);
                 });
             }
         },"reading-shelf").start();
@@ -76,10 +81,11 @@ final class ReadingShelf {
         List<ShelfView.Entry> books=new ArrayList<>();
         for (Item item:list) {
             String[] parts=item.label.split("\n",2);
-            String percentage=String.format(Locale.US,"%.1f",item.percent).replace('.',',');
+            long value=tenths(item.percent);
+            String percentage=(value/10)+","+(value%10);
             String caption=percentage+" %"+(item.local ? " · На устройстве" : offline ? " · Сохранено" : " · BookOrbit");
             books.add(new ShelfView.Entry(0,parts[0],parts.length>1 ? parts[1] : "",caption,
-                    () -> open.read(item.bookId,item.fileId,item.label),item.percent));
+                    () -> open.read(item.bookId,item.fileId,item.label),value/10.0));
         }
         view.updateReading(books,loading,offline);
     }
@@ -88,15 +94,24 @@ final class ReadingShelf {
         return s.replace('\n',' ').replace('\r',' ').trim();
     }
 
-    static List<Item> parse(JSONArray cards) {
-        LinkedHashMap<Integer,Item> books=new LinkedHashMap<>();
-        for (int i=0;i<cards.length() && books.size()<LIMIT;i++) {
+    // Use the precision of the home card only. Keep the original value for comparisons.
+    private static long tenths(double percent) {
+        return Math.round(percent*10);
+    }
+
+    private static boolean finished(double percent) {
+        return tenths(percent)>=1000;
+    }
+
+    static Cards parse(JSONArray cards) {
+        Cards result=new Cards();
+        for (int i=0;i<cards.length() && result.active.size()<LIMIT;i++) {
             JSONObject card=cards.optJSONObject(i);
             if (card==null) continue;
             int id=card.optInt("id");
             double percent=card.optDouble("readingProgress",Double.NaN);
             JSONArray files=card.optJSONArray("files");
-            if (files==null || id<=0 || !(percent>0 && percent<100)) continue;
+            if (files==null || id<=0) continue;
             // BookCard.readingProgress always belongs to the primary file.
             int file=0;
             for (int j=0;j<files.length();j++) {
@@ -106,7 +121,14 @@ final class ReadingShelf {
                     break;
                 }
             }
-            if (file<=0 || books.containsKey(file)) continue;
+            if (file<=0 || result.finished.contains(file)) continue;
+            JSONObject status=card.optJSONObject("readStatus");
+            if ((status!=null && "read".equals(status.optString("status"))) || finished(percent)) {
+                result.finished.add(file);
+                result.active.remove(file);
+                continue;
+            }
+            if (!(percent>0) || result.active.containsKey(file)) continue;
             String title=card.isNull("title") ? "" : clean(card.optString("title"));
             StringBuilder label=new StringBuilder(title.isEmpty() ? "Без названия" : title);
             JSONArray authors=card.optJSONArray("authors");
@@ -119,32 +141,43 @@ final class ReadingShelf {
                 label.append(first ? "\n" : ", ").append(name);
                 first=false;
             }
-            books.put(file,new Item(id,file,label.toString(),percent,false));
+            result.active.put(file,new Item(id,file,label.toString(),percent,false));
         }
-        return new ArrayList<>(books.values());
+        return result;
+    }
+
+    static List<Item> update(SharedPreferences prefs,String scope,Cards remote) {
+        Cache result=merge(load(prefs,scope),remote);
+        save(prefs,scope,result);
+        return result.books;
     }
 
     // Only unsuperseded local readings survive a successful server refresh.
-    static List<Item> merge(List<Item> cached,List<Item> remote) {
-        LinkedHashMap<Integer,Item> byFile=new LinkedHashMap<>();
-        for (Item item:remote) byFile.put(item.fileId,item);
-        List<Item> result=new ArrayList<>();
-        for (Item local:cached) {
-            if (!local.local) continue;
+    static Cache merge(Cache cached,Cards remote) {
+        LinkedHashMap<Integer,Item> byFile=new LinkedHashMap<>(remote.active);
+        Cache result=new Cache();
+        for (Item local:cached.books) {
+            if (!local.local || remote.finished.contains(local.fileId)) continue;
             Item server=byFile.get(local.fileId);
-            if (server==null) result.add(local);
+            if (server==null) result.books.add(local);
             else if (server.percent<local.percent) {
-                result.add(new Item(server.bookId,server.fileId,server.label,local.percent,true));
+                result.books.add(new Item(server.bookId,server.fileId,server.label,local.percent,true));
                 byFile.remove(local.fileId);
             }
         }
-        result.addAll(byFile.values());
+        // Hide an older dashboard entry until it disappears or reading restarts locally.
+        for (Item item:byFile.values()) {
+            String file=String.valueOf(item.fileId);
+            if (cached.pending.contains(file)) result.pending.add(file);
+            else result.books.add(item);
+        }
         return result;
     }
 
     static void remember(SharedPreferences prefs,String scope,int fileId,String label,double percent) {
         if (scope.isEmpty() || fileId<=0 || !(percent>=0 && percent<=100)) return;
-        List<Item> books=load(prefs,scope);
+        Cache cached=load(prefs,scope);
+        List<Item> books=cached.books;
         int id=prefs.getInt(scope+"_"+fileId+"_bookId",0);
         for (int i=0;i<books.size();i++) {
             if (books.get(i).fileId!=fileId) continue;
@@ -152,9 +185,13 @@ final class ReadingShelf {
             books.remove(i);
             break;
         }
-        if (percent>0 && percent<100 && (id>0 || prefs.contains(scope+"_"+fileId+"_name")))
-            books.add(0,new Item(id,fileId,label,percent,true));
-        save(prefs,scope,books);
+        if (finished(percent)) cached.pending.add(String.valueOf(fileId));
+        else {
+            cached.pending.remove(String.valueOf(fileId));
+            if (percent>0 && (id>0 || prefs.contains(scope+"_"+fileId+"_name")))
+                books.add(0,new Item(id,fileId,label,percent,true));
+        }
+        save(prefs,scope,cached);
     }
 
     static String encode(List<Item> books) throws JSONException {
@@ -168,32 +205,45 @@ final class ReadingShelf {
         return values.toString();
     }
 
-    static List<Item> decode(String value) throws JSONException {
+    static final class Cache {
+        final List<Item> books=new ArrayList<>();
+        final Set<String> pending=new HashSet<>();
+    }
+
+    static Cache decode(String value) throws JSONException {
         JSONArray data=new JSONArray(value);
-        List<Item> items=new ArrayList<>();
+        Cache cached=new Cache();
         for (int i=0;i<data.length() && i<LIMIT;i++) {
             JSONArray row=data.getJSONArray(i);
             int id=row.getInt(0),file=row.getInt(1);
             double percent=row.getDouble(3);
-            if (id>=0 && file>0 && percent>0 && percent<100)
-                items.add(new Item(id,file,row.getString(2),percent,row.getBoolean(4)));
+            if (id<0 || file<=0 || !(percent>0 && percent<=100)) continue;
+            boolean local=row.getBoolean(4);
+            // Older versions kept local rows that rounded to 100.0 on screen.
+            if (finished(percent)) {
+                if (local) cached.pending.add(String.valueOf(file));
+            } else cached.books.add(new Item(id,file,row.getString(2),percent,local));
         }
-        return items;
+        return cached;
     }
 
-    private static void save(SharedPreferences prefs,String scope,List<Item> books) {
+    private static void save(SharedPreferences prefs,String scope,Cache cached) {
         try {
-            prefs.edit().putString(scope+"_readingShelf",encode(books)).apply();
+            prefs.edit().putString(scope+"_readingShelf",encode(cached.books))
+                    .putStringSet(scope+"_finishedShelf",cached.pending).apply();
         } catch (JSONException invalid) {
             // A shelf preview must never block closing the reader.
         }
     }
 
-    private static List<Item> load(SharedPreferences prefs,String scope) {
+    private static Cache load(SharedPreferences prefs,String scope) {
+        Cache cached;
         try {
-            return decode(prefs.getString(scope+"_readingShelf","[]"));
+            cached=decode(prefs.getString(scope+"_readingShelf","[]"));
         } catch (JSONException invalid) {
-            return new ArrayList<>();
+            cached=new Cache();
         }
+        cached.pending.addAll(prefs.getStringSet(scope+"_finishedShelf",Collections.emptySet()));
+        return cached;
     }
 }

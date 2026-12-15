@@ -144,8 +144,13 @@ class Handler(BaseHTTPRequestHandler):
                               files=[dict(FILE, id=43)], readingProgress=61.25)
                 other = dict(id=9, title='Только EPUB', authors=[],
                              files=[dict(FILE, id=44, format='epub')], readingProgress=15)
-                return self.respond(dict(books=[dict(CARD, title='Тихая бухта', authors=['Анна Волина'],
-                                                     readingProgress=37.5), second, other], total=3))
+                completed = [dict(CARD, id=10, files=[dict(FILE, id=45)], readingProgress=100),
+                             dict(CARD, id=11, files=[dict(FILE, id=46)], readingProgress=99.95),
+                             dict(CARD, id=12, files=[dict(FILE, id=47)], readingProgress=98,
+                                  readStatus={'status': 'read'})]
+                cards = [dict(CARD, title='Тихая бухта', authors=['Анна Волина'],
+                              readingProgress=37.5), second, other] + completed
+                return self.respond(dict(books=cards, total=len(cards)))
             if path == 'libraries' and self.command == 'GET':
                 return self.respond([{'id': i+1, 'name': name, 'bookCount': count}
                                      for i, (name, count) in enumerate([

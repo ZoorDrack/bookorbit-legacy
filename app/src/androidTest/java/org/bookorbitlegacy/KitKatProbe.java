@@ -1,6 +1,7 @@
 package org.bookorbitlegacy;
 
 import android.app.Instrumentation;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import java.io.InputStream;
 import java.net.URL;
@@ -80,7 +81,30 @@ public final class KitKatProbe extends Instrumentation {
         }
         checkAutomatic(demo,book,file,offset);
         checkSessions(demo);
+        checkReadingShelf(demo);
         return book;
+    }
+
+    private void checkReadingShelf(Api demo) throws Exception {
+        SharedPreferences prefs=getTargetContext().getSharedPreferences("probe-shelf",0);
+        prefs.edit().putInt("one_42_bookId",7).putInt("one_42_offset",123).apply();
+        ReadingShelf.Cards cards=ReadingShelf.parse(demo.continueReading());
+        ReadingShelf.remember(prefs,"one",42,"Test",99.95);
+        for (int i=0;i<2;i++) {
+            java.util.List<ReadingShelf.Item> visible=ReadingShelf.update(prefs,"one",cards);
+            if (visible.size()!=1 || visible.get(0).fileId!=43 ||
+                    ReadingShelf.decode(prefs.getString("one_readingShelf","[]")).books.size()!=1)
+                throw new AssertionError("Finished book returned to shelf");
+        }
+        if (ReadingShelf.update(prefs,"two",cards).size()!=2 || prefs.getInt("one_42_offset",0)!=123)
+            throw new AssertionError("Shelf changed another profile or offset");
+        ReadingShelf.remember(prefs,"one",42,"Test",80);
+        if (ReadingShelf.update(prefs,"one",cards).get(0).percent!=80)
+            throw new AssertionError("Missing restarted book");
+        ReadingShelf.remember(prefs,"one",42,"Test",100);
+        ReadingShelf.update(prefs,"one",ReadingShelf.parse(new org.json.JSONArray()));
+        if (ReadingShelf.update(prefs,"one",cards).size()!=2)
+            throw new AssertionError("Missing new server reading");
     }
 
     private void checkSessions(Api demo) throws Exception {

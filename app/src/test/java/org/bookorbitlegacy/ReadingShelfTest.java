@@ -19,6 +19,12 @@ public class ReadingShelfTest {
                         .put(new JSONObject().put("id",100+id).put("format",primary).put("role","primary")));
     }
 
+    private List<ReadingShelf.Item> refresh(List<ReadingShelf.Item> cached,JSONArray cards) {
+        ReadingShelf.Cache shelf=new ReadingShelf.Cache();
+        shelf.books.addAll(cached);
+        return ReadingShelf.merge(shelf,ReadingShelf.parse(cards)).books;
+    }
+
     @Test public void continueReadingUsesPrimaryFileProgressInServerOrder() throws Exception {
         MockWebServer server=new MockWebServer();
         JSONArray cards=new JSONArray().put(book(7,"epub",66)).put(book(9,"FB2",37.5)).put(book(9,"fb2",39))
@@ -27,7 +33,7 @@ public class ReadingShelfTest {
         server.start();
         try {
             Api api=new Api("127.0.0.1:"+server.getPort());
-            List<ReadingShelf.Item> items=ReadingShelf.parse(api.continueReading());
+            List<ReadingShelf.Item> items=refresh(Collections.emptyList(),api.continueReading());
             RecordedRequest r=server.takeRequest();
             assertEquals("GET",r.getMethod());
             assertEquals("/api/v1/dashboard/scrollers/continue-reading?limit=50",r.getPath());
@@ -44,15 +50,50 @@ public class ReadingShelfTest {
         List<ReadingShelf.Item> cached=Arrays.asList(
                 new ReadingShelf.Item(0,108,"Маяк",53,true),
                 new ReadingShelf.Item(7,107,"Даль",19,false));
-        cached=ReadingShelf.decode(ReadingShelf.encode(cached));
-        List<ReadingShelf.Item> result=ReadingShelf.merge(cached,ReadingShelf.parse(new JSONArray().put(book(8,"fb2",12))));
+        cached=ReadingShelf.decode(ReadingShelf.encode(cached)).books;
+        List<ReadingShelf.Item> result=refresh(cached,new JSONArray().put(book(8,"fb2",12)));
         assertEquals(1,result.size());
         assertEquals(8,result.get(0).bookId);
         assertTrue(result.get(0).local);
         assertEquals(53,result.get(0).percent,0.001);
-        result=ReadingShelf.merge(result,ReadingShelf.parse(new JSONArray().put(book(8,"fb2",70))));
+        result=refresh(result,new JSONArray().put(book(8,"fb2",70)));
         assertEquals(70,result.get(0).percent,0.001);
         assertFalse(result.get(0).local);
-        assertTrue(ReadingShelf.merge(result,Collections.emptyList()).isEmpty());
+        assertTrue(refresh(result,new JSONArray()).isEmpty());
+    }
+
+    @Test public void hidesDisplayedHundredPercentFromServerAndOldOfflineCache() throws Exception {
+        JSONArray cards=new JSONArray().put(book(1,"fb2",99.949)).put(book(2,"fb2",99.95))
+                .put(book(3,"fb2",99.999)).put(book(4,"fb2",100));
+        List<ReadingShelf.Item> remote=refresh(Collections.emptyList(),cards);
+        assertEquals(1,remote.size());
+        assertEquals(99.949,remote.get(0).percent,0);
+        String old="[[1,101,\"A\",99.949,true],[2,102,\"B\",99.95,false],"
+                + "[3,103,\"C\",99.999,true],[4,104,\"D\",100,false]]";
+        ReadingShelf.Cache cached=ReadingShelf.decode(old);
+        assertEquals(1,cached.books.size());
+        assertEquals(101,cached.books.get(0).fileId);
+        assertEquals(99.949,cached.books.get(0).percent,0);
+        assertEquals(Collections.singleton("103"),cached.pending);
+        ReadingShelf.Cards older=ReadingShelf.parse(new JSONArray().put(book(3,"fb2",90)));
+        ReadingShelf.Cache result=ReadingShelf.merge(cached,older);
+        assertEquals(1,result.books.size());
+        assertEquals(101,result.books.get(0).fileId);
+        assertEquals(Collections.singleton("103"),result.pending);
+    }
+
+    @Test public void finishedServerCardsOverrideOlderLocalPreviewsOnlyForTheirPrimaryFiles() throws Exception {
+        List<ReadingShelf.Item> cached=Arrays.asList(
+                new ReadingShelf.Item(1,101,"A",25,true),new ReadingShelf.Item(2,102,"B",50,true),
+                new ReadingShelf.Item(3,103,"C",80,true),new ReadingShelf.Item(4,104,"D",36,true),
+                new ReadingShelf.Item(1,90,"Extra",12,true));
+        JSONArray cards=new JSONArray().put(book(1,"fb2",100)).put(book(2,"fb2",99.95))
+                .put(book(3,"fb2",40).put("readStatus",new JSONObject().put("status","read")))
+                .put(book(1,"fb2",1)).put(book(5,"fb2",10).put("readStatus",new JSONObject().put("status","rereading")));
+        List<ReadingShelf.Item> result=refresh(cached,cards);
+        assertEquals(3,result.size());
+        assertEquals(104,result.get(0).fileId);
+        assertEquals(90,result.get(1).fileId);
+        assertEquals(105,result.get(2).fileId);
     }
 }
