@@ -1,5 +1,13 @@
 # Обзор BookOrbit Legacy
 
+## Сохранение входа в 0.0.27
+
+В Android 4.4.2 [размер ключа RSA по умолчанию](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-4.4.2_r1/keystore/java/android/security/KeyPairGeneratorSpec.java) составляет 2048 бит. В 0.0.26 на такой системе обе попытки использовали одинаковые параметры. В 0.0.27 при повторе задана открытая экспонента F4. [AndroidKeyPairGenerator](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-4.4.2_r1/keystore/java/android/security/AndroidKeyPairGenerator.java) передаёт этот параметр в системное хранилище. Используется более короткое имя ключа. На KitKat [Conscrypt 2.5.3](https://github.com/google/conscrypt/blob/2.5.3/common/src/main/java/org/conscrypt/OpenSSLAeadCipher.java) принимает IvParameterSpec с меткой GCM в 128 бит. Сохранены формат записи, случайный одноразовый ключ AES и привязка к профилю.
+
+Код K0 обозначает подготовку данных продления, K1 — создание ключа, K2 — получение сертификата, K3 — шифрование, K4 — проверку расшифровки, K5 — доступ к файлу настроек или запись. Суффикс описывает категорию ошибки без исходного сообщения провайдера.
+
+[Сборка № 47](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49512315703) для `7d2bbeb` прошла 79 JVM-тестов и Android Lint с 33 предупреждениями без ошибок. В [AuthProbe](app/src/androidTest/java/org/bookorbitlegacy/AuthProbe.java) на эмуляторе Android 4.4.2 смоделированы три отказа до создания ключа. Повторное сохранение с запасными параметрами прошло успешно. После остановки процесса приложение восстановило сеанс и открыло библиотеку. Проверены также запись старой версии, постоянная cookie, изменённый шифротекст и выход из профиля. Реальная причина сбоя на конкретной прошивке без диагностического кода остаётся неизвестной. SHA-256 [файла APK в архиве](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49512315703/artifacts/16864669240) — `3cdbe0e7dfd6f5d8f64de36602b7fb84996b73edde3dd5051f6a6ba983dfe27e`.
+
 ## Главная полка в 0.0.26
 
 [Выборка BookOrbit v3.12.0](https://github.com/bookorbit/bookorbit/blob/v3.12.0/server/src/modules/dashboard/dashboard.repository.ts) допускает прогресс строго между 0 и 100. На карточке с одной цифрой после запятой 99,95 % уже отображается как 100,0 %. [ReadingShelf](app/src/main/java/org/bookorbitlegacy/ReadingShelf.java) применяет одно округление к подписи, шкале и фильтру. При сравнении позиций используется исходное значение. Подтверждённое завершение исключает старую локальную карточку того же файла. Если в ответе нет книги, её отсутствие само по себе не отменяет незавершённое офлайн-чтение.
