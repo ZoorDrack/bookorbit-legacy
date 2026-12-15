@@ -91,6 +91,20 @@ final class Api {
 
     String persistenceProblem() { return persistenceProblem; }
 
+    boolean canRetrySave() {
+        return !expired() && (refreshToken!=null || cookieUntil>System.currentTimeMillis());
+    }
+
+    // Same lock order as refresh(). Retry only local storage, never the login request.
+    boolean retrySave() {
+        synchronized (refreshLock) {
+            synchronized (Api.class) {
+                if (live!=this || storage==null || !canRetrySave()) return false;
+                return (vault!=null && persistenceProblem==null) || persist();
+            }
+        }
+    }
+
     // No network on startup. A cold session refreshes on its first authenticated call.
     static synchronized Api restore(Context context) {
         if (live == null) {
@@ -101,7 +115,7 @@ final class Api {
                     client.storage=context.getApplicationContext();
                     live=client;
                 }
-            } catch (Exception unavailable) {
+            } catch (Exception | LinkageError unavailable) {
                 // A locked or temporarily unavailable keystore must not erase the session.
                 return null;
             }
@@ -111,10 +125,11 @@ final class Api {
 
     boolean remember(Context context) {
         synchronized (Api.class) {
-            if (retired || userId <= 0 || token == null) return false;
+            if (expired() || userId <= 0 || token == null) return false;
             if (live == this) return vault != null;
             if (live != null) live.logout();
-            SessionVault.clear(context);
+            // A cold start may have left this profile's old key temporarily inaccessible.
+            SessionVault.clearOtherProfile(context,base,userId);
             live=this;
             storage=context.getApplicationContext();
             return persist();
@@ -138,16 +153,17 @@ final class Api {
                         persistenceProblem=null;
                         return true;
                     }
-                } catch (Exception unavailable) { /* Replace a broken key below. */ }
+                } catch (Exception | LinkageError unavailable) { /* Replace a broken key below. */ }
             }
             if (live!=this || storage==null) return false;
-            SessionVault previous=vault;
             vault=SessionVault.create(storage,base,userId,secret);
-            if (previous!=null) previous.retireKey();
             persistenceProblem=null;
             return true;
-        } catch (Exception unavailable) {
-            persistenceProblem="Android не смог сохранить вход. Проверь защищённое хранилище устройства.";
+        } catch (SessionVault.Failure failure) {
+            persistenceProblem=failure.describe();
+            return false;
+        } catch (Exception | LinkageError unavailable) {
+            persistenceProblem="Не удалось подготовить данные для сохранения входа. Код K0.";
             return false;
         }
     }
@@ -158,7 +174,10 @@ final class Api {
         synchronized (Api.class) {
             if (retired) return;
             retired = true;
-            if (live == this) live = null;
+            if (live == this) {
+                live = null;
+                if (vault==null && storage!=null) SessionVault.clear(storage);
+            }
             if (vault != null) vault.clear();
             vault = null;
         }

@@ -2,6 +2,7 @@ package org.bookorbitlegacy;
 
 import android.app.Instrumentation;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.os.SystemClock;
 import android.view.View;
@@ -23,6 +24,14 @@ final class AuthProbe {
         String wrapped = p.getString("wrapped", "");
         if (wrapped.isEmpty() || p.getAll().toString().contains(first))
             throw new AssertionError("Session envelope");
+        SessionVault.clearOtherProfile(context,base,1);
+        if (!wrapped.equals(p.getString("wrapped",""))) throw new AssertionError("Premature session removal");
+        // A modified ciphertext must not be accepted under the KitKat IV compatibility path.
+        int data=wrapped.lastIndexOf('.')+1;
+        p.edit().putString("wrapped",wrapped.substring(0,data)+(wrapped.charAt(data)=='A' ? "B" : "A")
+                +wrapped.substring(data+1)).apply();
+        reject(context);
+        p.edit().putString("wrapped",wrapped).apply();
 
         char[] longToken=new char[512];
         Arrays.fill(longToken,'X');
@@ -56,6 +65,9 @@ final class AuthProbe {
         replacement.logout();
         if (!p.getAll().isEmpty() || Api.restore(context)!=null)
             throw new AssertionError("Logout must clear persisted state immediately");
+        SessionVault.create(context,base,1,first);
+        SessionVault.clearOtherProfile(context,base,2);
+        if (SessionVault.present(context)) throw new AssertionError("Another profile inherited a login");
     }
 
     // Each phase runs in a new OS process after am force-stop. No surviving static Api.
@@ -63,6 +75,30 @@ final class AuthProbe {
         Context app=runner.getTargetContext();
         SharedPreferences store=app.getSharedPreferences(SessionVault.FILE,Context.MODE_PRIVATE);
         String base="http://10.0.2.2:18097";
+        if (phase.equals("retry")) {
+            // Both initial attempts fail before creating a key. On retry only the alternate
+            // KitKat path works. A new process must still open and rotate the saved login.
+            Context unavailable=new ContextWrapper(app) {
+                int failures=3;
+                @Override public Context getApplicationContext() {
+                    if (failures-- > 0) throw new IllegalStateException("private diagnostic detail");
+                    return app;
+                }
+            };
+            Context login=new ContextWrapper(app) {
+                @Override public Context getApplicationContext() { return unavailable; }
+            };
+            Api api=new Api(base);
+            api.login("demo","demo");
+            if (api.remember(login) || !api.canRetrySave() || Api.restore(app)!=api
+                    || !api.persistenceProblem().contains("K1-STATE")
+                    || api.persistenceProblem().contains("private") || SessionVault.present(app))
+                throw new AssertionError("Transient failure must leave only a live session");
+            if (!api.retrySave() || api.persistenceProblem()!=null || !SessionVault.present(app)
+                    || store.getString("alias","").length()>32 || SessionVault.load(app).client()==null)
+                throw new AssertionError("KitKat retry failed: "+api.persistenceProblem());
+            return;
+        }
         if (phase.equals("legacy")) {
             // Assemble the exact RSA-only format written by 0.0.22, then stop this process.
             char[] chars=new char[64];
@@ -114,7 +150,10 @@ final class AuthProbe {
             if (api==null || api.libraries().length()!=6 || before.equals(store.getString("wrapped",""))
                     || !store.getString("wrapped","").startsWith("2."))
                 throw new AssertionError("Cold rotation: "+phase);
-            if (phase.equals("logout")) api.logout();
+            if (phase.equals("logout")) {
+                api.logout();
+                if (api.retrySave() || SessionVault.present(app)) throw new AssertionError("Retry after logout");
+            }
         }
         runner.runOnMainSync(activity::finish);
     }

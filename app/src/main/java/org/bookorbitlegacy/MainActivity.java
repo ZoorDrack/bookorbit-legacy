@@ -387,7 +387,7 @@ public final class MainActivity extends Activity {
         items.add(new ShelfView.Entry(LoginSymbol.LOGOUT, "Выйти из аккаунта", prefs.getString("username",""), "", ready(this::confirmLogout)));
         ShelfView menu = new ShelfView(this, "Главное меню", api.base, null, null, "", 0, null, items, "");
         menu.homeTools(ready(this::statistics),ready(this::chooseTheme));
-        menu.footer("BookOrbit Legacy 0.0.26" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
+        menu.footer("BookOrbit Legacy 0.0.27" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
         showShelf("home", menu);
         ReadingShelf.attach(menu,api,prefs,scope,(bookId,fileId,label) -> {
             if (busy || root!=menu || !"home".equals(screen)) return;
@@ -471,8 +471,7 @@ public final class MainActivity extends Activity {
                 prefs.edit().putString("scope", scope).putString("server", api.base).putString("username", u).apply();
                 password.setText("");
                 home();
-                if (!saved) appDialog().setTitle("Вход не сохранён")
-                        .setMessage(connection.persistenceProblem()).setPositiveButton("Понятно",null).show();
+                if (!saved) showSaveProblem(connection);
             });
             if (connection.base.startsWith("http://")) {
                 appDialog().setTitle("Незашифрованный HTTP")
@@ -505,6 +504,24 @@ public final class MainActivity extends Activity {
             if (busy) return;
             if (api == null) offline(); else home();
         });
+    }
+
+    private void showSaveProblem(Api connection) {
+        String problem=connection.persistenceProblem();
+        if (connection!=api || problem==null || connection.expired()) return;
+        AlertDialog.Builder dialog=appDialog().setTitle("Вход выполнен, но не сохранён")
+                .setNegativeButton("Продолжить",null);
+        if (connection.canRetrySave()) {
+            problem+="\n\nМожно читать сейчас. После остановки приложения потребуется войти заново. "
+                    + "Попробуй сохранить вход ещё раз без ввода пароля.";
+            dialog.setPositiveButton("Повторить", (d,w) ->
+                    async("Сохранение входа…",connection::retrySave,saved -> {
+                        if (api!=connection || connection.expired()) return;
+                        if (saved) message("Вход сохранён.");
+                        else showSaveProblem(connection);
+                    }));
+        }
+        dialog.setMessage(problem).show();
     }
 
     private String scopeKey(String base, int user) {
