@@ -60,6 +60,11 @@ public final class KitKatProbe extends Instrumentation {
         demo.login("demo", "demo");
         java.io.File file = new java.io.File(getTargetContext().getCacheDir(), "probe.fb2");
         Fb2 book = demo.openFb2(42, file, android.util.Xml.newPullParser()).book;
+        // A visible page from the Android reader can start at the title element.
+        if (book.positions.resolve("epubcfi(/6/2!/4/2,/2,/8/1:173)", book.text) != book.chapters.get(0).offset
+                || book.positions.resolve("epubcfi(/6/4!/4/2/4,,/1:5)", book.text) != book.text.indexOf("Глава 2, абзац 01")
+                || book.positions.resolve("epubcfi(/6/4!/4/2,/4,/6/1:99999)", book.text) != -1)
+            throw new AssertionError("Android page CFI failed");
         int offset = book.text.indexOf("Глава 4, абзац 01") + 5;
         if (offset < 5) throw new AssertionError("Missing test paragraph");
         ProgressSync plan = ProgressSync.prepare(demo, 42, book, offset, file);

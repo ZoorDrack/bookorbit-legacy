@@ -39,7 +39,7 @@ final class ProgressSync {
         Remote old = read(api, id);
         if (old.cfi != null) {
             int at = book.positions.resolve(old.cfi, book.text);
-            if (at < 0) throw new IOException("Не удалось сопоставить CFI сервера с этой книгой. Запись заблокирована.");
+            if (at < 0) throw new UnknownCfi();
             if (at == offset) throw new IOException("На сервере уже сохранено это место.");
             if (at > offset || old.percentage > percent) throw new IOException(
                     "Сервер впереди по CFI или проценту. Перезапись назад запрещена.");
@@ -111,7 +111,7 @@ final class ProgressSync {
             if (user <= 0 || id <= 0) throw new IOException(INVALID);
             base = read(api, id);
             if (base.cfi != null && book.positions.resolve(base.cfi, book.text) < 0)
-                throw new IOException("Неизвестный CFI сервера. Автоотправка приостановлена.");
+                throw new UnknownCfi();
         }
 
         Session(ProgressSync manual, Fb2 book) {
@@ -153,6 +153,14 @@ final class ProgressSync {
                 stopped = true;
                 throw failure;
             }
+        }
+    }
+
+    static final class UnknownCfi extends IOException {
+        UnknownCfi() {
+            super("Не удалось найти место сервера в этом FB2. Позиция на планшете сохранена. "
+                    + "Проверь, что на обоих устройствах открыт один и тот же файл. "
+                    + "Код CFI доступен в «Сравнить позиции».");
         }
     }
 

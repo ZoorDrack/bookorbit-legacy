@@ -101,6 +101,49 @@ public class LegacyTest {
         for (int i=0;i<b.text.length();i++) assertEquals("at "+i,i,b.positions.resolve(b.positions.encode(i,b.text),b.text));
     }
 
+    @Test public void foliatePageMayStartOrEndAtAnElement() throws Exception {
+        Fb2 b = parse("<FictionBook><body><section><p>abc</p><p id='p2'>def</p><p>ghi</p>"
+                + "</section></body></FictionBook>");
+        // Generated with Foliate.fromRange. An element at child offset zero has no colon.
+        String base = "epubcfi(/6/2!/4/2";
+        assertEquals(4, b.positions.resolve(base + "/4[p2])", b.text));
+        assertEquals(4, b.positions.resolve(base + "/4[p2],,/1:2)", b.text));
+        assertEquals(4, b.positions.resolve(base + ",/4[p2],/6/1:1)", b.text));
+        assertEquals(5, b.positions.resolve(base + ",/4[p2]/1:1,/6)", b.text));
+        assertEquals(0, b.positions.resolve(base + ",,/4[p2]/1:1)", b.text));
+        assertEquals(base + "/4/1:0)", b.positions.encode(4, b.text));
+        for (String invalid : new String[]{"/4[wrong]", "/4:0", "/4/1", "/4[p2],,/1:9",
+                ",/4,/6[wrong]", ",/6,/4", ",/6/1:0,/6", ",/4,/8", ",/4,", ",,",
+                ",/2/1:1,/4/1:99", ",/4/1:1,/6:0", "/4[bad"}) {
+            assertEquals(invalid, -1, b.positions.resolve(base + invalid + ")", b.text));
+        }
+    }
+
+    @Test public void rangeChecksImagesLineBreaksAndTableCellsWithoutChangingText() throws Exception {
+        Fb2 b = parse("<FictionBook><body><section><p>abc</p><empty-line/><image href='#x'/>"
+                + "<table><tr><th>Title</th><td>A<strong>B</strong>C</td></tr></table>"
+                + "<p>def</p></section></body></FictionBook>");
+        assertEquals("abc\n\nTitle\nABC\ndef\n", b.text);
+        String base = "epubcfi(/6/2!/4/2";
+        assertEquals(1, b.positions.resolve(base + ",/2/1:1,/6)", b.text));
+        assertEquals(4, b.positions.resolve(base + "/4)", b.text));
+        assertEquals(5, b.positions.resolve(base + ",/6,/8/2/4/2/1:0)", b.text));
+        assertEquals(12, b.positions.resolve(base + "/8/2/4/2/1:0)", b.text));
+        assertEquals(base + "/8/2/4/3:0)", b.positions.encode(13, b.text));
+        assertEquals(base + "/10/1:0)", b.positions.encode(15, b.text));
+        assertEquals(-1, b.positions.resolve(base + ",/2/1:1,/6/1:0)", b.text));
+        assertEquals(-1, b.positions.resolve(base + ",/6,/4)", b.text));
+        assertEquals(-1, b.positions.resolve(base + ",/2,/8/2/4/3:9)", b.text));
+    }
+
+    @Test public void unknownCfiDiagnosticNeverShowsAssertionsOrForeignData() {
+        assertEquals("epubcfi(/6/2!/4/2[…],/4,/6/1:3[…])",
+                Fb2Positions.diagnostic("epubcfi(/6/2!/4/2[secret^]123],/4,/6/1:3[quote,text])"));
+        assertEquals("неизвестный формат", Fb2Positions.diagnostic("epubcfi(/6/2!/4/2[secret)"));
+        assertEquals("неизвестный формат", Fb2Positions.diagnostic("epubcfi(/6/2!/4/2/password)"));
+        assertEquals("нет CFI", Fb2Positions.diagnostic(null));
+    }
+
     @Test public void rejectsWrongOrEmptyBooks() {
         for (String xml : new String[]{"<html/>", "<FictionBook><body/></FictionBook>",
                 "<!DOCTYPE FictionBook><FictionBook><body><p>bad</p></body></FictionBook>",

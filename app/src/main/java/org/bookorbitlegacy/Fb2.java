@@ -101,11 +101,12 @@ final class Fb2 {
                     newline(text);
                     paragraph = depth;
                 }
+                int elementStart = text.length();
                 if ("empty-line".equals(tag)) text.append('\n');
                 markup.start(tag,depth,text.length(),title>=0);
                 if ("a".equals(tag)) notes.start(p, text.length());
                 String prefix = p.getPrefix();
-                positions.startTag(depth, tag, text.length(), prefix != null && !prefix.isEmpty(), p.getAttributeValue("", "id"));
+                positions.startTag(depth, tag, elementStart, prefix != null && !prefix.isEmpty(), p.getAttributeValue("", "id"));
             } else if (event == XmlPullParser.TEXT || event == XmlPullParser.CDSECT
                     || event == XmlPullParser.ENTITY_REF) {
                 if (body >= 0 && (paragraph >= 0 || title >= 0)) {

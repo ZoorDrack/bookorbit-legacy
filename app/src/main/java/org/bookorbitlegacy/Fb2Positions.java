@@ -7,14 +7,15 @@ import java.util.regex.Pattern;
 
 /** Converted Foliate elements (even steps) and text runs (odd steps). */
 final class Fb2Positions {
-    private static final Pattern POINT = Pattern.compile("/6/([0-9]{1,8})!/4(/.+):([0-9]{1,8})");
+    private static final Pattern POINT = Pattern.compile("/6/([0-9]{1,8})!/4(/.+?)(?::([0-9]{1,8}))?");
     private static final Pattern STEP = Pattern.compile("/([0-9]{1,8})(?:\\[((?:\\^.|[^\\[\\]^,;]){1,128})\\])?");
     private static final Pattern SPACES = Pattern.compile("[\\t\\r\\n ]{2,}");
     // Parent, step, start and exclusive end. Only text nodes have an end.
     private int[] nodes = new int[256];
     private int used;
     private final int[] parent = new int[129], count = new int[129];
-    private final boolean[] title = new boolean[129], inline = new boolean[129];
+    private enum Kind { SECTION, TITLE, INLINE, TABLE, ROW, LEAF, SKIP }
+    private final Kind[] kind = new Kind[129];
     private final HashMap<Integer,String> ids = new HashMap<>();
     private boolean validBody = true, full;
     // Pairs of normalized boundary and cumulative number of omitted XML spaces.
@@ -35,33 +36,48 @@ final class Fb2Positions {
     void startTag(int d, String tag, int offset, boolean prefixed, String id) {
         parent[d] = -1;
         count[d] = 0;
-        title[d] = "title".equals(tag);
-        inline[d] = false;
+        kind[d] = Kind.SKIP;
         int step = count[d-1] += 2;
         if (d == 3) {
-            validBody &= !prefixed && ("section".equals(tag) || title[d]
+            validBody &= !prefixed && ("section".equals(tag) || "title".equals(tag)
                     || "image".equals(tag) || "epigraph".equals(tag));
-            if (!validBody || "image".equals(tag)) return;
+            if (!validBody) return;
         } else {
             if (parent[d-1] < 0) return;
-            boolean known = inline[d-1] ? style(tag) :
-                    title[d-1] ? "p".equals(tag) || "empty-line".equals(tag) : knownChild(tag);
-            if (prefixed || !known) {
+            if (prefixed || !allowed(kind[d-1], tag)) {
                 parent[d-1] = -1;
                 return;
             }
         }
-        if ("image".equals(tag) || "empty-line".equals(tag)) return;
-        inline[d] = inline[d-1] || "p".equals(tag) || "subtitle".equals(tag) || "text-author".equals(tag);
-        if (!inline[d] && !title[d] && !"section".equals(tag) && !"epigraph".equals(tag) && !"cite".equals(tag)) return;
+        switch (tag) {
+            case "image":
+                id = null; // Foliate creates a new img without copying the FB2 id.
+                kind[d] = Kind.LEAF;
+                break;
+            case "empty-line": kind[d] = Kind.LEAF; break;
+            case "title": kind[d] = Kind.TITLE; break;
+            case "section": case "epigraph": case "cite": kind[d] = Kind.SECTION; break;
+            case "table": kind[d] = Kind.TABLE; break;
+            case "tr": kind[d] = Kind.ROW; break;
+            case "annotation": case "poem": return;
+            default: kind[d] = Kind.INLINE;
+        }
         int node = parent[d] = add(d == 3 ? -1 : parent[d-1],step,offset);
         if (node>=0 && id != null && id.length() <= 128 && ids.size() < 4096) ids.put(node, id);
     }
 
-    private static boolean style(String tag) {
-        switch (tag) {
-            case "strong": case "emphasis": case "style": case "a": case "strikethrough":
-            case "sub": case "sup": case "code": case "image": return true;
+    private static boolean allowed(Kind parent, String tag) {
+        switch (parent) {
+            case TITLE: return "p".equals(tag) || "empty-line".equals(tag);
+            case TABLE: return "tr".equals(tag);
+            case ROW: return "td".equals(tag) || "th".equals(tag);
+            case INLINE:
+                switch (tag) {
+                    case "strong": case "emphasis": case "style": case "a": case "strikethrough":
+                    case "sub": case "sup": case "code": case "image": return true;
+                    default: return false;
+                }
+            case SECTION: return knownChild(tag);
             default: return false;
         }
     }
@@ -79,7 +95,7 @@ final class Fb2Positions {
 
     void text(int depth, int at, String raw, String value) {
         int owner=parent[depth];
-        if (full || owner<0 || !inline[depth] || value.isEmpty()) return;
+        if (full || owner<0 || kind[depth]!=Kind.INLINE || value.isEmpty()) return;
         int step=count[depth]+1;
         // Entity references, comments and CDATA do not start a new CFI chunk.
         int node=used-4;
@@ -140,45 +156,90 @@ final class Fb2Positions {
                 else return -1;
             }
         }
-        if (first<0) return point(body,text);
-        if (last<=first+1 || !body.startsWith("/",first+1) || !body.startsWith("/",last+1)) return -1;
+        if (first<0) {
+            Point single=point(body,text);
+            return single==null ? -1 : single.offset;
+        }
+        // Foliate may put the entire starting element in the common path (,,/1:...).
+        if (last<0 || (last!=first+1 && !body.startsWith("/",first+1))
+                || !body.startsWith("/",last+1)) return -1;
         String base=body.substring(0,first);
-        int start=point(base+body.substring(first+1,last),text);
-        int end=point(base+body.substring(last+1),text);
-        return start>=0 && end>=start ? start : -1;
+        if (!base.contains("!/4")) return -1;
+        Point start=point(base+body.substring(first+1,last),text);
+        Point end=point(base+body.substring(last+1),text);
+        if (start==null || end==null || end.node<start.node || end.offset<start.offset) return -1;
+        return start.offset;
     }
 
-    private int point(String body,String text) {
+    // A paragraph and its first text node share an offset but have distinct DOM order.
+    private static final class Point {
+        final int node, offset;
+        Point(int node,int offset) { this.node=node; this.offset=offset; }
+    }
+
+    private Point point(String body,String text) {
         Matcher point=POINT.matcher(body);
-        if (!point.matches()) return -1;
+        if (!point.matches()) return null;
         int spine=Integer.parseInt(point.group(1));
         String path=point.group(2);
         Matcher step=STEP.matcher(path);
         int node=-1, cursor=0;
         while (cursor<path.length()) {
-            if (!step.region(cursor,path.length()).lookingAt()) return -1;
+            if (!step.region(cursor,path.length()).lookingAt()) return null;
             int index=Integer.parseInt(step.group(1));
-            if (cursor==0 && index!=2) return -1;
+            if (cursor==0 && index!=2) return null;
             int target=cursor==0 ? spine : index;
             int i=node<0 ? 0 : node+4;
             while (i<used && (nodes[i]!=node || nodes[i+1]!=target)) i+=4;
-            if (i==used) return -1;
+            if (i==used) return null;
             String id=step.group(2);
-            if (id!=null && !id.replaceAll("\\^([\\^\\[\\](),;=])","$1").equals(ids.get(i))) return -1;
+            if (id!=null && !id.replaceAll("\\^([\\^\\[\\](),;=])","$1").equals(ids.get(i))) return null;
             node=i;
             cursor=step.end();
         }
-        if (node<0 || nodes[node+3]<0) return -1;
-        int lo=nodes[node+2],hi=nodes[node+3],target=original(lo)+Integer.parseInt(point.group(3));
-        while (lo<hi) {
-            int mid=(lo+hi)>>>1;
-            if (original(mid)<target) lo=mid+1; else hi=mid;
+        if (node<0) return null;
+        int lo=nodes[node+2],hi=nodes[node+3];
+        String offset=point.group(3);
+        // An element starts at child zero. Text steps always need an explicit UTF-16 offset.
+        if (hi<0) {
+            if (offset!=null || (nodes[node+1]&1)!=0) return null;
+        } else {
+            if (offset==null) return null;
+            int target=original(lo)+Integer.parseInt(offset);
+            while (lo<hi) {
+                int mid=(lo+hi)>>>1;
+                if (original(mid)<target) lo=mid+1; else hi=mid;
+            }
+            if (original(lo)!=target) return null;
         }
-        if (original(lo)!=target || lo>text.length() || (lo<text.length() && isLowSurrogate(text.charAt(lo)))) return -1;
-        return lo;
+        if (lo>text.length() || (lo<text.length() && isLowSurrogate(text.charAt(lo)))) return null;
+        return new Point(node,lo);
     }
 
     static boolean isLowSurrogate(char c) {
         return c >= '\udc00' && c <= '\udfff';
+    }
+
+    // Display only numeric path steps. Assertions can contain IDs or quotations from a book.
+    static String diagnostic(String cfi) {
+        if (cfi==null || cfi.isEmpty()) return "нет CFI";
+        if (cfi.length()>2000) return "превышена длина CFI";
+        String invalid="неизвестный формат";
+        if (!cfi.startsWith("epubcfi(") || !cfi.endsWith(")")) return invalid;
+        StringBuilder safe=new StringBuilder("epubcfi(");
+        boolean inside=false;
+        for (int i=8;i<cfi.length()-1;i++) {
+            char c=cfi.charAt(i);
+            if (inside) {
+                if (c=='^') i++;
+                else if (c==']') inside=false;
+                else if (c=='[') return invalid;
+            } else if (c=='[') {
+                inside=true;
+                safe.append("[…]");
+            } else if ("0123456789/!:,".indexOf(c)>=0) safe.append(c);
+            else return invalid;
+        }
+        return inside ? invalid : safe.append(')').toString();
     }
 }

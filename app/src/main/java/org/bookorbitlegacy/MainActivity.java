@@ -387,7 +387,7 @@ public final class MainActivity extends Activity {
         items.add(new ShelfView.Entry(LoginSymbol.LOGOUT, "Выйти из аккаунта", prefs.getString("username",""), "", ready(this::confirmLogout)));
         ShelfView menu = new ShelfView(this, "Главное меню", api.base, null, null, "", 0, null, items, "");
         menu.homeTools(ready(this::statistics),ready(this::chooseTheme));
-        menu.footer("BookOrbit Legacy 0.0.24" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
+        menu.footer("BookOrbit Legacy 0.0.25" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
         showShelf("home", menu);
         ReadingShelf.attach(menu,api,prefs,scope,(bookId,fileId,label) -> {
             if (busy || root!=menu || !"home".equals(screen)) return;
@@ -729,7 +729,9 @@ public final class MainActivity extends Activity {
             if (record.awaitingNetwork) {
                 record.syncWarning="Нет связи с BookOrbit. Читай локально, подключение проверится автоматически.";
             } else {
-                record.syncWarning=api.expired() ? "BookOrbit просит подтвердить вход. Место сохранится на планшете."
+                record.syncWarning=problem instanceof ProgressSync.UnknownCfi ?
+                        "CFI сервера не распознан. Место сохранится на планшете. Открой «Сравнить позиции»."
+                        : api.expired() ? "BookOrbit просит подтвердить вход. Место сохранится на планшете."
                         : "Позицию нельзя отправить безопасно. Сравни места в настройках синхронизации.";
                 try { remote=api.progress(record.fileId); } catch (Exception unavailable) { /* Local reading remains available. */ }
             }
@@ -804,7 +806,14 @@ public final class MainActivity extends Activity {
         }
         Position remote = new Position(o.book, o.remote);
         if (prefs.contains(k) && saved != remote.offset) {
-            appDialog().setTitle("Откуда продолжить?").setMessage(String.format(Locale.US, "Планшет %.2f%%\nСервер %s", percent(o.book, saved), remote.description())).setPositiveButton("Планшет", (d,w) -> openReader(o, saved)).setNegativeButton("Сервер", (d,w) -> openReader(o, remote.offset)).setNeutralButton("Отмена", null).show();
+            String places = String.format(Locale.US, "Планшет %.2f%%\nСервер %s",
+                    percent(o.book, saved), remote.description());
+            if (!remote.matched) places += "\n\nВыбери «Планшет», чтобы сохранить точное место. "
+                    + "Переход по проценту может открыть другой абзац.";
+            appDialog().setTitle("Откуда продолжить?").setMessage(places)
+                    .setPositiveButton("Планшет", (d,w) -> openReader(o, saved))
+                    .setNegativeButton("Сервер", (d,w) -> openReader(o, remote.offset))
+                    .setNeutralButton("Отмена", null).show();
         } else {
             openReader(o, remote.offset);
             if (remote.offset > 0) message("С сервера " + remote.description());
@@ -1421,17 +1430,22 @@ public final class MainActivity extends Activity {
     }
 
     private void showPositions(JSONObject data, boolean failed) {
-        if (failed && sender != null) {
+        Position remote = data == null ? null : new Position(book, data);
+        boolean unknown = remote != null && !remote.matched;
+        if ((failed || unknown) && sender != null) {
             sender.stop();
             sender = null;
-            autoStatus = "Автоотправка приостановлена. Проверь подключение.";
+            autoStatus = unknown ? "CFI сервера не распознан. Автоотправка приостановлена."
+                    : "Автоотправка приостановлена. Проверь подключение.";
         }
-        Position remote = data == null ? null : new Position(book, data);
         String local = book.positions.encode(offset, book.text) == null ? "нет точного CFI" : "по CFI";
         String server = api == null ? "Офлайн. Для обмена войди в BookOrbit."
                 : failed ? "Позиция сервера недоступна. Проверь сеть и вход."
                 : remote == null ? "На сервере нет позиции." : "Сервер · " + remote.description();
         String summary = String.format(Locale.US, "Планшет · %.2f%% · %s\n\n%s", percent(book, offset), local, server);
+        if (unknown) summary += "\n\nТочное место сервера не найдено в этом FB2. Отправка приостановлена. "
+                + "Чтобы продолжить с места на планшете, закрой это окно. "
+                + "Для диагностики можно скопировать код без текста и имён.";
         AlertDialog.Builder builder = readerDialog().setTitle("Сравнение позиций").setNegativeButton("Закрыть", null);
         Context themed = builder.getContext();
         LinearLayout form = new LinearLayout(themed);
@@ -1441,6 +1455,14 @@ public final class MainActivity extends Activity {
         info.setTextSize(16);
         info.setText(summary);
         form.addView(info);
+        if (unknown) {
+            TextView code = new TextView(themed);
+            code.setText(Fb2Positions.diagnostic(data.isNull("cfi") ? null : data.optString("cfi")));
+            code.setTextIsSelectable(true);
+            code.setTypeface(android.graphics.Typeface.MONOSPACE);
+            code.setPadding(0,dp(8),0,dp(12));
+            form.addView(code);
+        }
         ScrollView container=new ScrollView(themed);
         container.addView(form);
         AlertDialog dialog=builder.setView(container).create();

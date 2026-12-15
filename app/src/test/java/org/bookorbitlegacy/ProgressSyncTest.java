@@ -28,7 +28,7 @@ public class ProgressSyncTest {
 
     @After public void close() throws Exception { server.shutdown(); }
 
-    private JSONObject entry(String stamp, String cfi, int percent) throws Exception {
+    private JSONObject entry(String stamp, String cfi, double percent) throws Exception {
         JSONObject item = new JSONObject("{\"fileId\":42,\"text\":{\"page\":null},\"koreader\":null,"
                 + "\"kobo\":{\"source\":null,\"type\":null,\"value\":null,\"contentPercent\":null},"
                 + "\"narration\":{\"seconds\":null,\"fragment\":null,\"sectionIndex\":null,"
@@ -41,6 +41,12 @@ public class ProgressSyncTest {
 
     private void get(JSONObject entry) throws Exception {
         server.enqueue(new MockResponse().setBody(new JSONObject().put("items",new JSONArray().put(entry)).toString()));
+    }
+
+    private void assertGet(String path) throws InterruptedException {
+        RecordedRequest request = server.takeRequest();
+        assertEquals("GET", request.getMethod());
+        assertEquals(path, request.getPath());
     }
 
     private void result(String status, JSONObject progress) throws Exception {
@@ -62,6 +68,62 @@ public class ProgressSyncTest {
         get(entry(OLD,"epubcfi(/6/2!/4/2/2/8/1:1)",20));
         assertThrows(IOException.class,()->new ProgressSync.Session(api,42,styled,null));
         assertEquals(2,server.getRequestCount());
+    }
+
+    @Test public void manualAndAutoSyncAcceptVerifiedAndroidPageRange() throws Exception {
+        // The entire second paragraph is the common path. The local point is one letter ahead.
+        String range = "epubcfi(/6/2!/4/2/4,,/1:2)";
+        String point = "epubcfi(/6/2!/4/2/4/1:1)";
+        JSONObject before = entry(OLD,range,49.75);
+        JSONObject after = entry(NEW,point,62.5);
+        for (boolean manual : new boolean[]{true,false}) {
+            get(before);
+            get(before);
+            result("saved",after);
+            get(after);
+            if (manual) {
+                ProgressSync plan = ProgressSync.prepare(api,42,book,5,null);
+                assertEquals(62.5,plan.percentage,0.0001);
+                plan.confirm();
+            } else {
+                ProgressSync.Session session = new ProgressSync.Session(api,42,book,null);
+                assertFalse(session.send(new ProgressSync.Ticket(4)));
+                assertTrue(session.send(new ProgressSync.Ticket(5)));
+            }
+            assertGet("/api/v1/reading-progress?fileId=42");
+            assertGet("/api/v1/reading-progress?fileId=42");
+            RecordedRequest put = server.takeRequest();
+            assertEquals("PUT",put.getMethod());
+            assertEquals("/api/v1/reading-progress",put.getPath());
+            JSONObject write = new JSONObject(put.getBody().readUtf8()).getJSONArray("writes").getJSONObject(0);
+            assertEquals(point,write.getJSONObject("text").getString("cfi"));
+            assertEquals(OLD,write.getString("editedAt"));
+            assertGet("/api/v1/reading-progress?fileId=42");
+        }
+    }
+
+    @Test public void lowerServerPercentageCannotBypassRangeChecks() throws Exception {
+        String[] unsafe = {
+                "epubcfi(/6/2!/4/2/4,,/1:3)",       // Same start as local.
+                "epubcfi(/6/2!/4/2/4,/1:1,/1:3)",   // Server is ahead.
+                "epubcfi(/6/2!/4/2,/2,/4/1:99)",    // Unknown end.
+                "epubcfi(/6/2!/4)"                   // No visible node.
+        };
+        for (int i=0; i<unsafe.length; i++) {
+            JSONObject remote = entry(OLD,unsafe[i],1);
+            get(remote);
+            assertThrows(IOException.class,this::prepare);
+            get(remote);
+            if (i<2) {
+                ProgressSync.Session session = new ProgressSync.Session(api,42,book,null);
+                assertFalse(session.send(new ProgressSync.Ticket(4)));
+            } else {
+                assertThrows(ProgressSync.UnknownCfi.class,()->new ProgressSync.Session(api,42,book,null));
+            }
+            assertGet("/api/v1/reading-progress?fileId=42");
+            assertGet("/api/v1/reading-progress?fileId=42");
+        }
+        assertEquals(2*unsafe.length,server.getRequestCount());
     }
 
     @Test public void onlyConfirmWritesAndUsesNewerTextRevision() throws Exception {
@@ -116,6 +178,19 @@ public class ProgressSyncTest {
         assertEquals(2,server.getRequestCount());
     }
 
+    @Test public void textTimestampAloneInvalidatesPendingWrite() throws Exception {
+        get(entry(OLD,FIRST,12));
+        ProgressSync plan = prepare();
+        JSONObject changed = entry(OLD,FIRST,12);
+        changed.getJSONObject("text").put("updatedAt",NEW);
+        get(changed);
+        server.enqueue(new MockResponse().setResponseCode(500)); // Fail fast on an unexpected PUT.
+        assertThrows(IOException.class,plan::confirm);
+        assertEquals(2,server.getRequestCount());
+        assertGet("/api/v1/reading-progress?fileId=42");
+        assertGet("/api/v1/reading-progress?fileId=42");
+    }
+
     @Test public void unsafeOrUnrecognizedPositionsNeverWrite() throws Exception {
         JSONObject audio = entry(OLD,FIRST,12);
         audio.getJSONObject("narration").put("seconds",20);
@@ -156,6 +231,32 @@ public class ProgressSyncTest {
         } finally {
             cached.delete();
         }
+    }
+
+    @Test public void changedMarkupBlocksFirstAutoWriteEvenWithIdenticalText() throws Exception {
+        String oldXml = "<FictionBook><body><section><p><emphasis>А</emphasis>БВГ</p></section></body></FictionBook>";
+        String newXml = oldXml.replace("<emphasis>А</emphasis>БВГ", "АБ<emphasis>В</emphasis>Г");
+        byte[] bytes = oldXml.getBytes("UTF-8");
+        Fb2 local = Fb2.parse(new ByteArrayInputStream(bytes), new KXmlParser());
+        Fb2 remote = Fb2.parse(new ByteArrayInputStream(newXml.getBytes("UTF-8")), new KXmlParser());
+        assertEquals(local.revision, remote.revision);
+        String cfi = "epubcfi(/6/2!/4/2/2/2/1:0)";
+        assertEquals(0, local.positions.resolve(cfi, local.text));
+        assertEquals(2, remote.positions.resolve(cfi, remote.text));
+
+        File cached = File.createTempFile("markup", ".fb2");
+        try {
+            java.nio.file.Files.write(cached.toPath(), bytes);
+            get(entry(OLD,cfi,40));
+            server.enqueue(new MockResponse().setBody(newXml));
+            server.enqueue(new MockResponse().setResponseCode(500));
+            ProgressSync.Session session = new ProgressSync.Session(api,42,local,cached);
+            assertThrows(IOException.class, () -> session.send(new ProgressSync.Ticket(3)));
+            assertThrows(IOException.class, () -> session.send(new ProgressSync.Ticket(4)));
+            assertEquals(2,server.getRequestCount());
+            assertGet("/api/v1/reading-progress?fileId=42");
+            assertGet("/api/v1/books/files/42/serve");
+        } finally { cached.delete(); }
     }
 
     @Test public void sessionChecksCachedBytesOnceAndAdvancesOnlyAfterReadback() throws Exception {
