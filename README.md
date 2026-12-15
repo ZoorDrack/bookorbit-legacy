@@ -202,9 +202,9 @@ Android-клиент BookOrbit может сохранять диапазон в
 
 ## Установка и проверка
 
-[Скачать 0.0.24 для планшета](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49280692996/artifacts/16748720744) · [Все сборки](https://github.com/ZoorDrack/bookorbit-legacy/actions/workflows/build-apk.yml)
+[Скачать 0.0.25 для планшета](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49463542123/artifacts/16844410602) · [Все сборки](https://github.com/ZoorDrack/bookorbit-legacy/actions/workflows/build-apk.yml)
 
-Проверена [сборка № 44](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49280692996). SHA-256 файла APK внутри архива — 489b7372f582a905e068099b1968c50c0f8c3cada156eac1e24653a5a2b5eb45. Если Android не принимает обновление из-за другой подписи, не удаляй старую версию с нужными локальными позициями.
+Проверена [сборка № 45](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49463542123). SHA-256 файла APK внутри архива — `68d462a601ecfb47337e1c05a8dc003230c08a8c39c6b39a1d57b779c4bb9986`. Если Android не принимает обновление из-за другой подписи, не удаляй старую версию с нужными локальными позициями.
 
 Адрес можно вводить без протокола. Например, `books.example.org` откроется по HTTPS, а `10.0.0.2:8096` по HTTP с подтверждением. Для частных IPv4-адресов на портах 443 и 8443 выбирается HTTPS. Явно заданный протокол сохраняется. Путь прокси поддерживается, суффикс `/api/v1` добавляется один раз. Введённый адрес после проверки виден в поле полностью. При ошибке HTTPS приложение не переходит на HTTP.
 
