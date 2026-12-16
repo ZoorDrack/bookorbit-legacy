@@ -222,7 +222,12 @@ final class ReaderProbe {
     private void checkShortLines() {
         String word="путешествие", pair=word+" "+word, paragraph=pair+" "+pair;
         TextView view=new TextView(activity);
+        // KitKat checks the layout parameters when replacing already measured text.
+        view.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         ReaderStyle style=new ReaderStyle();
+        int samples=0;
+        float maxError=0;
         for (boolean sans:new boolean[]{false,true}) {
             style.sans=sans;
             style.applyText(view);
@@ -236,9 +241,9 @@ final class ReaderProbe {
                 layout(view,viewport,viewport);
                 android.text.Layout plain=view.getLayout();
                 int split=plain.getLineEnd(0), height=plain.getHeight();
-                float last=plain.getLineRight(1);
                 if (plain.getLineCount()!=2 || split!=pair.length()+1 || width-plain.getLineRight(0)<=size)
                     throw new AssertionError("Expected two words and a wide gap");
+                float last=plain.getLineRight(1);
                 view.setText(Prose.align(view,source,viewport,false));
                 layout(view,viewport,viewport);
                 android.text.Layout aligned=view.getLayout();
@@ -247,15 +252,20 @@ final class ReaderProbe {
                         || Math.abs(aligned.getPrimaryHorizontal(0)-size)>1
                         || Math.abs(aligned.getLineRight(1)-last)>1)
                     throw new AssertionError("Two-word wrap, indent or paragraph ending changed");
-                if (Math.abs(aligned.getLineRight(0)-width)>2)
+                float error=Math.abs(aligned.getLineRight(0)-width);
+                if (error>2)
                     throw new AssertionError("Two-word line "+aligned.getLineRight(0)+"/"+width+" px, size="+size+" sans="+sans);
                 view.setText(Prose.align(view,pair,viewport,true));
                 layout(view,viewport,viewport);
-                if (view.getLineCount()!=1 || Math.abs(view.getLayout().getLineRight(0)-width)>2)
+                float pageError=Math.abs(view.getLayout().getLineRight(0)-width);
+                if (view.getLineCount()!=1 || pageError>2)
                     throw new AssertionError("Two-word page ending, size="+size+" sans="+sans);
                 if (Prose.align(view,word,viewport,true)!=word) throw new AssertionError("Single word stretched");
+                maxError=Math.max(maxError,Math.max(error,pageError));
+                samples+=2;
             }
         }
+        report.putString("shortLines","TWO_WORDS_OK samples="+samples+" maxErrorPx="+maxError);
     }
 
     private void checkChapterBreaks(ReaderPane target,int width,int height,int indent) {
