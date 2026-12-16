@@ -1,5 +1,13 @@
 # Обзор BookOrbit Legacy
 
+## Выравнивание коротких строк в 0.0.28
+
+Раньше Prose пропускал строку, когда на один пробел приходилось больше 95 % размера шрифта свободного места. Теперь один пробел может занять всю оставшуюся ширину. Для широких пробелов Prose измеряет ширину после масштабирования и учитывает округление шрифта. Повторный расчёт StaticLayout проверяет границы строк и высоту фрагмента.
+
+В [сборке № 49](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49782583962) для `e0c4f9a` на эмуляторе Android 4.4.2 проверены две гарнитуры при трёх размерах шрифта. В [ReaderProbe.checkShortLines](app/src/androidTest/java/org/bookorbitlegacy/ReaderProbe.java#L222) ширина колонки равна 2,7 ширины слова. На первой строке с отступом и в конце страницы с продолжением абзаца максимальное отклонение от правого поля за 12 измерений составило 1,24 пикселя. Третье слово осталось на следующей строке. Последняя строка абзаца сохранила исходную ширину.
+
+Проверены 79 JVM-тестов, Android Lint, установка поверх тестового пакета и подписи v1/v2. Сертификат совпадает с версией 0.0.27. SHA-256 [файла APK в архиве](https://github.com/ZoorDrack/bookorbit-legacy/actions/runs/49782583962/artifacts/16993062125) — `74674801d3e63c5affac0e4f9d89e441a0cfdcf0dfd292724dd1a497f14dc97f`.
+
 ## Сохранение входа в 0.0.27
 
 В Android 4.4.2 [размер ключа RSA по умолчанию](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-4.4.2_r1/keystore/java/android/security/KeyPairGeneratorSpec.java) составляет 2048 бит. В 0.0.26 на такой системе обе попытки использовали одинаковые параметры. В 0.0.27 при повторе задана открытая экспонента F4. [AndroidKeyPairGenerator](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-4.4.2_r1/keystore/java/android/security/AndroidKeyPairGenerator.java) передаёт этот параметр в системное хранилище. Используется более короткое имя ключа. На KitKat [Conscrypt 2.5.3](https://github.com/google/conscrypt/blob/2.5.3/common/src/main/java/org/conscrypt/OpenSSLAeadCipher.java) принимает IvParameterSpec с меткой GCM в 128 бит. Сохранены формат записи, случайный одноразовый ключ AES и привязка к профилю.
