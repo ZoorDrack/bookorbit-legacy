@@ -22,7 +22,10 @@ final class Prose {
         if (width<=0 || value.length()==0) return value;
         Layout natural=layout(view,value,width);
         SpannableString aligned=null;
-        float space=view.getPaint().measureText(" ");
+        TextPaint probe=null;
+        float[] advance=new float[1];
+        view.getPaint().getTextWidths(" ",advance);
+        float space=advance[0];
         if (space<=0) return value;
         for (int line=0;line<natural.getLineCount();line++) {
             int from=natural.getLineStart(line), to=natural.getLineEnd(line);
@@ -38,15 +41,26 @@ final class Prose {
             if (spare<1) continue;
             int gaps=0;
             for (int i=from+1;i<end;i++) if (gap(value,i)) gaps++;
-            // Very short lines with one long word are more readable without huge gaps.
-            if (gaps==0 || spare>gaps*view.getTextSize()*.95f) continue;
+            // Even a single gap can take all the spare width between two long words.
+            if (gaps==0) continue;
             if (aligned==null) aligned=new SpannableString(value);
             int used=0, count=0;
             for (int i=from+1;i<end;i++) {
                 if (!gap(value,i)) continue;
                 int next=Math.round(spare*(++count/(float)gaps));
-                if (next>used) aligned.setSpan(new ScaleXSpan(1+(next-used)/space),i,i+1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                int extra=next-used;
                 used=next;
+                if (extra==0) continue;
+                float target=space+extra, scale=target/space;
+                // Large factors magnify font rounding. Check the scaled advance before reflow.
+                if (extra>space) {
+                    if (probe==null) probe=new TextPaint(view.getPaint());
+                    probe.setTextScaleX(view.getPaint().getTextScaleX()*scale);
+                    probe.getTextWidths(" ",advance);
+                    if (advance[0]>0 && (advance[0]>target || advance[0]<target-1))
+                        scale*=(target-.5f)/advance[0];
+                }
+                aligned.setSpan(new ScaleXSpan(scale),i,i+1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
         if (aligned==null) return value;
