@@ -387,7 +387,7 @@ public final class MainActivity extends Activity {
         items.add(new ShelfView.Entry(LoginSymbol.LOGOUT, "Выйти из аккаунта", prefs.getString("username",""), "", ready(this::confirmLogout)));
         ShelfView menu = new ShelfView(this, "Главное меню", api.base, null, null, "", 0, null, items, "");
         menu.homeTools(ready(this::statistics),ready(this::chooseTheme));
-        menu.footer("BookOrbit Legacy 0.0.29" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
+        menu.footer("BookOrbit Legacy 0.0.30" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
         showShelf("home", menu);
         ReadingShelf.attach(menu,api,prefs,scope,(bookId,fileId,label) -> {
             if (busy || root!=menu || !"home".equals(screen)) return;
@@ -746,7 +746,8 @@ public final class MainActivity extends Activity {
             if (record.awaitingNetwork) {
                 record.syncWarning="Нет связи с BookOrbit. Читай локально, подключение проверится автоматически.";
             } else {
-                record.syncWarning=problem instanceof ProgressSync.UnknownCfi ?
+                record.syncWarning=problem instanceof ProgressSync.MarkerIssue ? problem.getMessage()
+                        : problem instanceof ProgressSync.UnknownCfi ?
                         "CFI сервера не распознан. Место сохранится на планшете. Открой «Сравнить позиции»."
                         : api.expired() ? "BookOrbit просит подтвердить вход. Место сохранится на планшете."
                         : "Позицию нельзя отправить безопасно. Сравни места в настройках синхронизации.";
@@ -790,7 +791,8 @@ public final class MainActivity extends Activity {
                     record.checking=false;
                     if (current==record && sender==null && !connectionLost(failure)) {
                         record.awaitingNetwork=false;
-                        autoStatus="Сравни места в настройках синхронизации.";
+                        autoStatus=failure instanceof ProgressSync.MarkerIssue ? failure.getMessage()
+                                : "Сравни места в настройках синхронизации.";
                     }
                 });
             }
@@ -1066,7 +1068,8 @@ public final class MainActivity extends Activity {
                 sender = null;
                 current.awaitingNetwork=connectionLost(error);
                 autoStatus = "Автоотправка приостановлена. Место сохранено на планшете.";
-                if (error instanceof IOException && error.getMessage() != null
+                if (error instanceof ProgressSync.MarkerIssue) autoStatus=error.getMessage();
+                else if (error instanceof IOException && error.getMessage() != null
                         && error.getMessage().contains("CFI")) autoStatus = "Нет точного CFI. Автоотправка приостановлена.";
                 message(autoStatus + " Проверь «Синхронизация».");
             } else if (saved) {

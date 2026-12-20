@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.TimeZone;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -51,10 +52,12 @@ final class ProgressSync {
     String description() {
         String server = before.cfi == null ? "позиции нет" : String.format(Locale.US, "%.2f%%", before.percentage);
         return String.format(Locale.US, "Планшет %.2f%% · по CFI\nСервер · %s", percentage, server)
+                + (before.narration.present() ? "\n\nЕсть позиция прослушивания. Legacy отправит только место в тексте и проверит метку прослушивания." : "")
                 + "\n\nBookOrbit может обновить статус книги и связанную аудиокнигу.";
     }
 
     JSONObject body() throws Exception {
+        // BookOrbit preserves omitted narration fields. Never send null or replay a stale marker.
         JSONObject write = new JSONObject().put("fileId", fileId).put("kind", "text")
                 .put("percentage", percentage).put("editedAt", before.revision)
                 .put("text", new JSONObject().put("cfi", cfi));
@@ -69,17 +72,25 @@ final class ProgressSync {
         if (consumed || api.userId != userId) throw new IOException(CHANGED);
         consumed = true;
         Remote fresh = read(api, fileId);
-        if (!before.same(fresh) || api.userId != userId) throw new IOException(CHANGED);
+        if (!before.narration.same(fresh.narration))
+            throw new MarkerIssue("Позиция прослушивания изменилась. Отправка отменена. Сравни места заново.");
+        if (!before.sameText(fresh) || api.userId != userId) throw new IOException(CHANGED);
         if (ticket != null && ticket.cancelled) return;
         try {
             JSONObject result = single(api.sendPosition(this), "results", fileId);
             if ("superseded".equals(result.optString("status"))) throw new Conflict();
             if (!"saved".equals(result.optString("status"))) throw new IOException();
             Remote saved = new Remote(result.getJSONObject("progress"), fileId);
-            if (!cfi.equals(saved.cfi) || !saved.same(read(api, fileId))) throw new IOException();
+            if (!cfi.equals(saved.cfi)) throw new IOException();
+            Remote checked = read(api, fileId);
+            if (!before.narration.same(saved.narration) || !before.narration.same(checked.narration))
+                throw new MarkerIssue("Позиция прослушивания изменилась.");
+            if (!saved.sameText(checked)) throw new IOException();
             confirmed = saved;
         } catch (Conflict conflict) {
             throw conflict;
+        } catch (MarkerIssue changed) {
+            throw new MarkerIssue("Сохранение не подтверждено. Проверь текст и прослушивание на сервере. Автоповтора нет.");
         } catch (Exception unknown) {
             String code = unknown instanceof Api.HttpError ? " HTTP " + ((Api.HttpError)unknown).code + "." : "";
             throw new IOException("Сохранение не подтверждено." + code
@@ -184,35 +195,89 @@ final class ProgressSync {
         if (!Integer.valueOf(id).equals(item.get("fileId"))) throw new IOException(INVALID);
     }
 
-    private static void requireEmpty(JSONObject obj, String... names) throws IOException {
+    // Only fixed, non-sensitive explanations may be shown in the automatic sync status.
+    static final class MarkerIssue extends IOException {
+        MarkerIssue(String message) { super(message); }
+    }
+
+    private static void requireEmpty(JSONObject obj, String label, String... names) throws IOException {
         for (String name : names) {
-            if (!obj.has(name) || !obj.isNull(name)) throw new IOException(
-                    "Есть другие данные чтения или неизвестный формат. Запись заблокирована.");
+            if (!obj.has(name)) throw new MarkerIssue("Неизвестный формат позиции BookOrbit. Запись заблокирована.");
+            if (!obj.isNull(name)) throw new MarkerIssue("На сервере есть " + label
+                    + ". Отправка остановлена, чтобы сохранить эти данные.");
         }
     }
 
     private static String stamp(JSONObject obj) throws Exception {
-        if (obj.get("updatedAt") == JSONObject.NULL) return EMPTY;
-        String value = obj.getString("updatedAt");
+        Object raw = obj.get("updatedAt");
+        if (raw == JSONObject.NULL) return EMPTY;
+        if (!(raw instanceof String)) throw new IOException(INVALID);
+        String value=(String)raw;
+        if (value.length()!=24) throw new IOException(INVALID);
         SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
         iso.setLenient(false);
         iso.setTimeZone(TimeZone.getTimeZone("UTC"));
-        if (value.length() != 24 || !value.equals(iso.format(iso.parse(value))) || value.compareTo(EMPTY) <= 0)
+        java.util.Date parsed=iso.parse(value,new java.text.ParsePosition(0));
+        if (parsed==null || !value.equals(iso.format(parsed)) || value.compareTo(EMPTY) <= 0)
             throw new IOException(INVALID);
         return value;
     }
 
+    /** Independent, read-only snapshot. An older client can set just the seconds, even zero. */
+    private static final class Narration {
+        final Double seconds,sectionIndex,percentage;
+        final String fragment,updated;
+
+        Narration(JSONObject data) throws MarkerIssue {
+            if (data==null || data.length()!=5) throw invalid();
+            seconds=number(data,"seconds",Float.MAX_VALUE);
+            percentage=number(data,"percentage",100);
+            sectionIndex=number(data,"sectionIndex",Integer.MAX_VALUE);
+            if (sectionIndex!=null && sectionIndex!=Math.rint(sectionIndex)) throw invalid();
+            Object value=data.opt("fragment");
+            if (value!=JSONObject.NULL && (!(value instanceof String) || ((String)value).length()>4096))
+                throw invalid();
+            fragment=value==JSONObject.NULL ? null : (String)value;
+            try { updated=stamp(data); }
+            catch (Exception malformed) { throw invalid(); }
+        }
+
+        private static Double number(JSONObject data,String key,double max) throws MarkerIssue {
+            Object raw=data.opt(key);
+            if (raw==JSONObject.NULL) return null;
+            if (!(raw instanceof Number)) throw invalid();
+            double value=((Number)raw).doubleValue();
+            if (!(value>=0 && value<=max)) throw invalid();
+            return value;
+        }
+
+        private static MarkerIssue invalid() {
+            return new MarkerIssue("Неизвестный формат позиции прослушивания. Запись заблокирована.");
+        }
+
+        boolean present() {
+            return seconds!=null || fragment!=null || sectionIndex!=null || percentage!=null || !EMPTY.equals(updated);
+        }
+
+        boolean same(Narration other) {
+            return Objects.equals(seconds,other.seconds) && Objects.equals(fragment,other.fragment)
+                    && Objects.equals(sectionIndex,other.sectionIndex) && Objects.equals(percentage,other.percentage)
+                    && updated.equals(other.updated);
+        }
+    }
+
     private static final class Remote {
         final String cfi, updated, textUpdated, revision;
+        final Narration narration;
         final double percentage;
 
         Remote(JSONObject item, int id) throws Exception {
             checkId(item, id);
             JSONObject text = item.getJSONObject("text");
-            requireEmpty(text, "page");
-            requireEmpty(item, "koreader");
-            requireEmpty(item.getJSONObject("kobo"), "source", "type", "value", "contentPercent");
-            requireEmpty(item.getJSONObject("narration"), "seconds", "fragment", "sectionIndex", "percentage", "updatedAt");
+            requireEmpty(text, "номер страницы другого клиента", "page");
+            requireEmpty(item, "метка KOReader", "koreader");
+            requireEmpty(item.getJSONObject("kobo"), "метка Kobo", "source", "type", "value", "contentPercent");
+            narration=new Narration(item.optJSONObject("narration"));
             if (!(item.get("percentage") instanceof Number)) throw new IOException(INVALID);
             percentage = item.getDouble("percentage");
             if (!(percentage >= 0 && percentage <= 100)) throw new IOException(INVALID);
@@ -220,15 +285,16 @@ final class ProgressSync {
             textUpdated = stamp(text);
             revision = updated.compareTo(textUpdated) >= 0 ? updated : textUpdated;
             cfi = text.get("cfi") == JSONObject.NULL ? null : text.getString("cfi");
+            if (cfi==null && narration.present()) throw new MarkerIssue(
+                    "Есть позиция прослушивания без точного CFI текста. Сохрани место в текстовой читалке BookOrbit и сравни позиции заново.");
             if (cfi == null && (percentage != 0 || !EMPTY.equals(revision)))
                 throw new IOException("У сервера уже есть данные без точного CFI. Запись заблокирована.");
             if (cfi != null && EMPTY.equals(revision)) throw new IOException(INVALID);
         }
 
-        boolean same(Remote other) {
+        boolean sameText(Remote other) {
             return percentage == other.percentage && updated.equals(other.updated)
-                    && textUpdated.equals(other.textUpdated)
-                    && (cfi == null ? other.cfi == null : cfi.equals(other.cfi));
+                    && textUpdated.equals(other.textUpdated) && Objects.equals(cfi, other.cfi);
         }
     }
 }

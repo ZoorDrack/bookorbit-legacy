@@ -16,11 +16,15 @@ PREFIX = '/api/v1/'
 
 class DemoProgress:
     """One disposable user and file. No persistence or connection to a real server."""
-    def __init__(self):
+    def __init__(self, listening=False):
         self.lock = Lock()
         self.stamp = '2025-01-01T00:00:00.000Z'
         self.percent = PROGRESS['percentage']
         self.cfi = PROGRESS['cfi']
+        self.narration = dict(seconds=None, fragment=None, sectionIndex=None, percentage=None, updatedAt=None)
+        if listening:
+            self.narration.update(seconds=17.25, fragment='part#sentence', sectionIndex=0, percentage=75,
+                                  updatedAt='2024-12-31T23:59:59.000Z')
         self.sessions = {}
 
     def record(self, body):
@@ -46,7 +50,7 @@ class DemoProgress:
     def entry(self):
         return dict(fileId=42, percentage=self.percent, updatedAt=self.stamp,
                     text=dict(cfi=self.cfi, page=None, updatedAt=self.stamp),
-                    narration=dict(seconds=None, fragment=None, sectionIndex=None, percentage=None, updatedAt=None),
+                    narration=self.narration.copy(),
                     kobo=dict(source=None, type=None, value=None, contentPercent=None), koreader=None)
 
     def save(self, body):
@@ -222,14 +226,17 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=8097)
     parser.add_argument('--read-only', action='store_true', help='Deny downloads but allow inline reading')
     parser.add_argument('--sync', action='store_true', help='Enable in-memory reading-progress for demo file 42')
+    parser.add_argument('--listening', action='store_true', help='Add an independent narration marker to --sync')
     parser.add_argument('--shelves', action='store_true', help='Use synthetic rows for KitKat UI tests')
     parser.add_argument('--expire-login', action='store_true', help='Require a native refresh after login')
     args = parser.parse_args()
+    if args.listening and not args.sync:
+        parser.error('--listening requires --sync')
     print(f'Mock: http://{args.host}:{args.port} (demo/demo, no real data)', flush=True)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.read_only = args.read_only
     server.shelves = args.shelves
     server.expire_login = args.expire_login
     if args.sync:
-        server.demo = DemoProgress()
+        server.demo = DemoProgress(listening=args.listening)
     server.serve_forever()

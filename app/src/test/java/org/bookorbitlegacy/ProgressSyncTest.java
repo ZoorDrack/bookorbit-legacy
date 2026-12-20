@@ -58,6 +58,134 @@ public class ProgressSyncTest {
         return ProgressSync.prepare(api,42,book,4,null);
     }
 
+    private JSONObject listening(JSONObject row) throws Exception {
+        row.getJSONObject("narration").put("seconds",17.25).put("fragment","part#sentence")
+                .put("sectionIndex",0).put("percentage",75).put("updatedAt",NEW);
+        return row;
+    }
+
+    @Test public void manualAndAutoOnlyWriteTextAndKeepListeningSeparate() throws Exception {
+        for (boolean manual:new boolean[]{true,false}) {
+            JSONObject initial=listening(entry(OLD,FIRST,12));
+            JSONObject saved=listening(entry(NEW,NEXT,50));
+            get(initial);
+            get(initial);
+            result("saved",saved);
+            get(saved);
+            if (manual) {
+                ProgressSync plan=prepare();
+                assertTrue(plan.description().contains("прослушивания"));
+                plan.confirm();
+            } else {
+                ProgressSync.Session session=new ProgressSync.Session(api,42,book,null);
+                assertEquals(12,session.position().getDouble("percentage"),0);
+                assertFalse(session.send(new ProgressSync.Ticket(1)));
+                assertTrue(session.send(new ProgressSync.Ticket(4)));
+                assertEquals(NEXT,session.position().getString("cfi"));
+            }
+            assertGet("/api/v1/reading-progress?fileId=42");
+            assertGet("/api/v1/reading-progress?fileId=42");
+            RecordedRequest put=server.takeRequest();
+            assertEquals("PUT",put.getMethod());
+            assertEquals("/api/v1/reading-progress",put.getPath());
+            JSONObject write=new JSONObject(put.getBody().readUtf8()).getJSONArray("writes").getJSONObject(0);
+            assertEquals(5,write.length());
+            assertFalse(write.has("narration"));
+            assertEquals("text",write.getString("kind"));
+            assertEquals(OLD,write.getString("editedAt"));
+            assertEquals(50,write.getDouble("percentage"),0);
+            assertEquals(1,write.getJSONObject("text").length());
+            assertEquals(NEXT,write.getJSONObject("text").getString("cfi"));
+            assertGet("/api/v1/reading-progress?fileId=42");
+        }
+    }
+
+    @Test public void zeroAndPartialListeningMarkersAreNotTextPositions() throws Exception {
+        for (String field:new String[]{"seconds","fragment","sectionIndex","percentage","updatedAt"}) {
+            JSONObject row=entry(OLD,FIRST,12);
+            row.getJSONObject("narration").put(field,field.equals("updatedAt") ? NEW :
+                    field.equals("fragment") ? "fragment" : 0);
+            get(row);
+            assertEquals(FIRST,new ProgressSync.Session(api,42,book,null).position().getString("cfi"));
+            assertGet("/api/v1/reading-progress?fileId=42");
+        }
+    }
+
+    @Test public void changedListeningFieldAloneStopsBeforePut() throws Exception {
+        for (String field:new String[]{"seconds","fragment","sectionIndex","percentage","updatedAt"}) {
+            get(listening(entry(OLD,FIRST,12)));
+            ProgressSync plan=prepare();
+            JSONObject moved=listening(entry(OLD,FIRST,12));
+            moved.getJSONObject("narration").put(field,field.equals("updatedAt") ? OLD :
+                    field.equals("fragment") ? "part#next" : 1);
+            get(moved);
+            assertThrows(ProgressSync.MarkerIssue.class,plan::confirm);
+            assertThrows(IOException.class,plan::confirm);
+            assertGet("/api/v1/reading-progress?fileId=42");
+            assertGet("/api/v1/reading-progress?fileId=42");
+        }
+        assertEquals(10,server.getRequestCount());
+    }
+
+    @Test public void listeningStartedAfterOpeningStopsAutoWithoutRetry() throws Exception {
+        get(entry(OLD,FIRST,12));
+        ProgressSync.Session session=new ProgressSync.Session(api,42,book,null);
+        JSONObject started=entry(OLD,FIRST,12);
+        started.getJSONObject("narration").put("seconds",0);
+        get(started);
+        server.enqueue(new MockResponse().setResponseCode(500));
+        assertThrows(IOException.class,()->session.send(new ProgressSync.Ticket(4)));
+        assertThrows(IOException.class,()->session.send(new ProgressSync.Ticket(5)));
+        assertEquals(2,server.getRequestCount());
+    }
+
+    @Test public void bothResponsesMustPreserveOriginalListeningMarker() throws Exception {
+        for (int lost:new int[]{1,2,3}) {
+            JSONObject before=listening(entry(OLD,FIRST,12));
+            get(before);
+            get(before);
+            JSONObject ok=listening(entry(NEW,NEXT,50)), cleared=entry(NEW,NEXT,50);
+            result("saved",(lost&1)==0 ? ok : cleared);
+            get((lost&2)==0 ? ok : cleared);
+            ProgressSync.Session session=new ProgressSync.Session(api,42,book,null);
+            IOException failure=assertThrows(IOException.class,()->session.send(new ProgressSync.Ticket(4)));
+            assertTrue(failure.getMessage().contains("не подтверждено"));
+            assertThrows(IOException.class,()->session.send(new ProgressSync.Ticket(5)));
+            assertEquals(FIRST,session.position().getString("cfi"));
+            assertGet("/api/v1/reading-progress?fileId=42");
+            assertGet("/api/v1/reading-progress?fileId=42");
+            assertEquals("PUT",server.takeRequest().getMethod());
+            assertGet("/api/v1/reading-progress?fileId=42");
+        }
+    }
+
+    @Test public void malformedListeningDataAndOtherLocatorsRemainBlocked() throws Exception {
+        JSONObject missing=entry(OLD,FIRST,12);
+        missing.getJSONObject("narration").remove("seconds");
+        JSONObject page=listening(entry(OLD,FIRST,12));
+        page.getJSONObject("text").put("page",0);
+        JSONObject kobo=listening(entry(OLD,FIRST,12));
+        kobo.getJSONObject("kobo").put("value","secret");
+        for (JSONObject bad:new JSONObject[]{missing,page,kobo,listening(entry(null,null,0)),
+                listening(entry(OLD,null,35)),listening(entry(OLD,"??",1)),listening(entry(OLD,FIRST,61)),
+                listening(entry(OLD,NEXT,12)),listening(entry(OLD,FIRST,12)).put("koreader","secret")}) {
+            get(bad);
+            assertThrows(IOException.class,this::prepare);
+            assertGet("/api/v1/reading-progress?fileId=42");
+        }
+        for (Object[] invalid:new Object[][]{{"seconds",-1},{"seconds","1"},{"sectionIndex",0.5},
+                {"sectionIndex",2147483648L},{"sectionIndex",-1},{"fragment",false},
+                {"fragment",new String(new char[4097])},{"percentage",101},{"percentage",-1},
+                {"updatedAt","secret"},{"unknown",0}}) {
+            JSONObject bad=listening(entry(OLD,FIRST,12));
+            bad.getJSONObject("narration").put((String)invalid[0],invalid[1]);
+            get(bad);
+            IOException failure=assertThrows(IOException.class,this::prepare);
+            assertFalse(failure.getMessage().contains("secret"));
+            assertGet("/api/v1/reading-progress?fileId=42");
+        }
+    }
+
     @Test public void nativeInlinePositionCanStartAutomaticSession() throws Exception {
         String xml="<FictionBook><body><section><p>One <emphasis>two</emphasis> three</p></section></body></FictionBook>";
         Fb2 styled=Fb2.parse(new ByteArrayInputStream(xml.getBytes("UTF-8")),new KXmlParser());
@@ -193,7 +321,7 @@ public class ProgressSyncTest {
 
     @Test public void unsafeOrUnrecognizedPositionsNeverWrite() throws Exception {
         JSONObject audio = entry(OLD,FIRST,12);
-        audio.getJSONObject("narration").put("seconds",20);
+        audio.getJSONObject("narration").put("seconds",-20);
         for (JSONObject bad : new JSONObject[]{entry(OLD,NEXT,10), entry(OLD,FIRST,60),
                 entry(OLD,"??",1),entry(OLD,null,2),entry(null,FIRST,1),audio,
                 entry(OLD,FIRST,12).put("fileId",7),entry(OLD,FIRST,12).put("koreader","external")}) {

@@ -56,6 +56,15 @@ public final class KitKatProbe extends Instrumentation {
         }
     }
 
+    private void checkListening(Api demo) throws Exception {
+        org.json.JSONObject marker = demo.readingProgress(42).getJSONArray("items").getJSONObject(0)
+                .getJSONObject("narration");
+        if (marker.getDouble("seconds") != 17.25 || marker.getInt("sectionIndex") != 0
+                || marker.getDouble("percentage") != 75 || !"part#sentence".equals(marker.getString("fragment"))
+                || !"2024-12-31T23:59:59.000Z".equals(marker.getString("updatedAt")))
+            throw new AssertionError("Listening marker changed");
+    }
+
     private Fb2 checkProgress() throws Exception {
         Api demo = new Api("http://10.0.2.2:18097");
         demo.login("demo", "demo");
@@ -68,8 +77,11 @@ public final class KitKatProbe extends Instrumentation {
             throw new AssertionError("Android page CFI failed");
         int offset = book.text.indexOf("Глава 4, абзац 01") + 5;
         if (offset < 5) throw new AssertionError("Missing test paragraph");
+        checkListening(demo);
         ProgressSync plan = ProgressSync.prepare(demo, 42, book, offset, file);
+        if (!plan.description().contains("прослушивания")) throw new AssertionError("Missing Listening notice");
         plan.confirm();
+        checkListening(demo);
         String cfi = demo.progress(42).getString("cfi");
         if (!"epubcfi(/6/8!/4/2/4/1:5)".equals(cfi) || book.positions.resolve(cfi, book.text) != offset)
             throw new AssertionError("CFI read-back failed");
@@ -80,6 +92,7 @@ public final class KitKatProbe extends Instrumentation {
             if (!expected.getMessage().contains("впереди")) throw expected;
         }
         checkAutomatic(demo,book,file,offset);
+        checkListening(demo);
         checkSessions(demo);
         checkReadingShelf(demo);
         return book;
@@ -193,7 +206,7 @@ public final class KitKatProbe extends Instrumentation {
             report.putString("pictures",new ReaderProbe(this).checkIllustrations(report));
             new ReaderProbe(this).checkNotes();
             new ReaderProbe(this).check(new java.io.File(getTargetContext().getCacheDir(), "probe.fb2"), fixture, report);
-            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK SESSIONS_OK SESSION_PROGRESS_OK NAVIGATION_OK NOTES_OK IMAGES_OK TYPOGRAPHY_OK KITKAT_READER_OK LAYOUTS_24_OK PAGES_100_OK AUTO_5S_OK IME_RESIZE_OK LOGIN_UI_OK LAUNCHER_OK STYLE_OK JUSTIFY_OK SLIDER_OK SETTINGS_SLIDERS_OK TURN_MENU_OK HYPHENS_OK CHAPTER_BREAK_OK SCREEN_OK AUTO_DEFAULT_OK AUTH_RESTORE_OK OFFLINE_SYNC_OK SWIPE_OK READING_TIME_OK COMPACT_TIME_OK HOME_ACTIONS_OK RELATIVE_LIGHT_OK APP_THEME_OK STATS_OK HOME_OK SHELVES_OK " + cipher + " SNI verified, untrusted CA rejected");
+            report.putString("result", "KITKAT_TLS_OK KITKAT_CFI_OK LISTENING_OK SESSIONS_OK SESSION_PROGRESS_OK NAVIGATION_OK NOTES_OK IMAGES_OK TYPOGRAPHY_OK KITKAT_READER_OK LAYOUTS_24_OK PAGES_100_OK AUTO_5S_OK IME_RESIZE_OK LOGIN_UI_OK LAUNCHER_OK STYLE_OK JUSTIFY_OK SLIDER_OK SETTINGS_SLIDERS_OK TURN_MENU_OK HYPHENS_OK CHAPTER_BREAK_OK SCREEN_OK AUTO_DEFAULT_OK AUTH_RESTORE_OK OFFLINE_SYNC_OK SWIPE_OK READING_TIME_OK COMPACT_TIME_OK HOME_ACTIONS_OK RELATIVE_LIGHT_OK APP_THEME_OK STATS_OK HOME_OK SHELVES_OK " + cipher + " SNI verified, untrusted CA rejected");
             finish(-1, report);
         } catch (Throwable ex) {
             report.putString("failure", android.util.Log.getStackTraceString(ex));
