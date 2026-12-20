@@ -34,6 +34,27 @@ final class PageFlow {
 
     PageFlow(String source,int anchor,TextView view,int viewportWidth,int viewportHeight,int indent,
              BookLayout formatted,boolean hyphenate) {
+        this(source,view,viewportWidth,viewportHeight,indent,formatted,hyphenate);
+        current = first = 128;
+        last = current + 1;
+        int at = boundary(Math.max(0, Math.min(length, anchor)));
+        if (at == length) at = previous(at);
+        edges[current] = at;
+        edges[last] = next(at);
+        breaks[current]=measured;
+    }
+
+    // Snapshot the view on the UI thread. The counter owns its paint, hyphens and
+    // layout, and needs only the picture dimensions, never the bitmap cache.
+    static PageIndex.Measure counter(Fb2 book,TextView view,int width,int height,int indent,boolean hyphenate) {
+        BookLayout layout=new BookLayout(book,null,width-view.getPaddingLeft()-view.getPaddingRight(),
+                height-view.getPaddingTop()-view.getPaddingBottom(),Math.round(view.getTextSize()),indent);
+        PageFlow flow=new PageFlow(book.text,view,width,height,indent,layout,hyphenate);
+        return flow::next;
+    }
+
+    private PageFlow(String source,TextView view,int viewportWidth,int viewportHeight,int indent,
+                     BookLayout formatted,boolean hyphenate) {
         this.hyphenate=hyphenate;
         this.formatted = formatted;
         this.length = formatted == null ? source.length() : formatted.pictures.length(source);
@@ -44,13 +65,6 @@ final class PageFlow {
         paint = new TextPaint(view.getPaint());
         extra = view.getLineSpacingExtra();
         multiplier = view.getLineSpacingMultiplier();
-        current = first = 128;
-        last = current + 1;
-        int at = boundary(Math.max(0, Math.min(length, anchor)));
-        if (at == length) at = previous(at);
-        edges[current] = at;
-        edges[last] = next(at);
-        breaks[current]=measured;
     }
 
     int[] cuts() { return breaks[current]; }

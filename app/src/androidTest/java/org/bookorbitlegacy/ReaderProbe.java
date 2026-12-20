@@ -365,6 +365,22 @@ final class ReaderProbe {
         p.edit().clear().putInt("indent",0).apply();
         ReaderStyle s=ReaderStyle.read(p);
         if (!s.keepAwake || !s.animate) throw new AssertionError("Reader defaults");
+        if (s.showClock || s.showBattery || s.progressMode!=ReaderStyle.PERCENT)
+            throw new AssertionError("Changed footer defaults");
+        s.showClock=true;
+        s.progressMode=ReaderStyle.BOTH;
+        s.save(p);
+        ReaderStyle saved=ReaderStyle.read(p);
+        if (!saved.showClock || saved.showBattery || saved.progressMode!=ReaderStyle.BOTH)
+            throw new AssertionError("Clock or combined progress");
+        saved.showClock=false;
+        saved.showBattery=true;
+        saved.progressMode=ReaderStyle.PAGES;
+        saved.save(p);
+        saved=ReaderStyle.read(p);
+        if (saved.showClock || !saved.showBattery || saved.progressMode!=ReaderStyle.PAGES)
+            throw new AssertionError("Battery or page progress");
+        p.edit().clear().putInt("indent",0).apply();
         if (!s.showFooterTime || !s.showMenuTime) throw new AssertionError("Time defaults");
         p.edit().putBoolean("remainingTime",false).apply();
         ReaderStyle old=ReaderStyle.read(p);
@@ -499,7 +515,7 @@ final class ReaderProbe {
         for (int i=0;i<data.length();i+=1000)
             preview.append("\n").append(key).append("_PREVIEW ").append(data,i,Math.min(i+1000,data.length()));
         // Keep individual binder transactions small on API 19.
-        if (key.equals("DARK") || key.equals("STATS") || key.equals("READING") || key.equals("SHELVES") || key.equals("CATALOG") || key.equals("LOCAL")) {
+        if (key.equals("INDICATORS") || key.equals("DARK") || key.equals("STATS") || key.equals("READING") || key.equals("SHELVES") || key.equals("CATALOG") || key.equals("LOCAL")) {
             android.os.Bundle part=new android.os.Bundle();
             part.putString(key,preview.toString());
             test.sendStatus(1,part);
@@ -725,6 +741,46 @@ final class ReaderProbe {
         prefs.edit().putInt("theme",ReaderStyle.PAPER).putInt("font",22).putBoolean("volume",false).commit();
     }
 
+    private void checkIndicators(SharedPreferences prefs,int start,String key) {
+        ReaderStyle style=ReaderStyle.read(prefs);
+        PageFlow[] reference=new PageFlow[1];
+        await("count "+key,() -> {
+            if (!pane.percent.getText().toString().contains(" из ")) return false;
+            int width=pane.scroll.getWidth(),height=pane.scroll.getHeight();
+            TextView tv=pane.text;
+            int indent=Math.round(style.indent*activity.getResources().getDisplayMetrics().density);
+            BookLayout layout=new BookLayout(fixture,null,width-tv.getPaddingLeft()-tv.getPaddingRight(),
+                    height-tv.getPaddingTop()-tv.getPaddingBottom(),Math.round(tv.getTextSize()),indent);
+            reference[0]=new PageFlow(fixture.text,0,tv,width,height,indent,layout,style.hyphenate);
+            return true;
+        });
+        // Walk normal page turns independently of the reader and its sparse index.
+        PageFlow flow=reference[0];
+        int number=0,total=0;
+        do {
+            total++;
+            if (flow.start()<=start) number=total;
+        } while (flow.turn(1));
+        String pageText=number+" из "+total;
+        String expected=(style.progressMode==ReaderStyle.BOTH ?
+                String.format(java.util.Locale.US,"%.2f%% · ",100.0*start/fixture.text.length()) : "")+pageText;
+        test.waitForIdleSync();
+        await("footer "+key,() -> {
+            if (!pane.percent.getText().toString().equals(expected+" · "+fixture.time.book(start))
+                    || prefs.getInt(POSITION,-1)!=start)
+                throw new AssertionError("Position changed or wrong count "+pane.percent.getText()+" expected "+expected);
+            ViewGroup footer=(ViewGroup)pane.percent.getParent().getParent();
+            if (!(footer.getChildAt(0) instanceof TextClock) || ((TextClock)footer.getChildAt(0)).length()==0
+                    || !footer.getChildAt(1).getContentDescription().toString().startsWith("Заряд батареи"))
+                throw new AssertionError("Missing clock or charge");
+            if (pane.percent.getLayout().getLineWidth(0)>pane.percent.getWidth()-pane.percent.getPaddingLeft()+2)
+                throw new AssertionError("Clipped progress");
+            if ("portrait".equals(key)) capture(report,pane,360,"INDICATORS");
+            report.putString("count_"+key,"PAGE_COUNT_OK "+key+" "+pageText);
+            return true;
+        });
+    }
+
     void check(File sample, Fb2 demoBook, android.os.Bundle result) throws Exception {
         report=result;
         fixture = demoBook;
@@ -745,6 +801,7 @@ final class ReaderProbe {
         }
         int start = 1321;
         if (!prefs.edit().putString("scope","demo").putString("demo_42_name","Тихая бухта\nАнна Волина")
+                .putBoolean("readerClock",true).putBoolean("readerBattery",true).putInt("readerProgress",ReaderStyle.BOTH)
                 .putBoolean("pages",false).putBoolean("readerHint",true).putInt(POSITION,start).commit()) throw new AssertionError("Test state");
         Intent intent = new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         activity = (MainActivity)test.startActivitySync(intent);
@@ -763,6 +820,7 @@ final class ReaderProbe {
         });
         test.waitForIdleSync();
         checkMatrix();
+        checkIndicators(prefs,start,"portrait");
         await("center tap", () -> {
             y = pane.scroll.getScrollY();
             height = pane.scroll.getHeight();
@@ -790,6 +848,7 @@ final class ReaderProbe {
         await("landscape", () -> pane.getWidth() > pane.getHeight() && visible(start)
                 && prefs.getInt(POSITION,0) == start);
         test.waitForIdleSync();
+        checkIndicators(prefs,start,"landscape");
         await("back closes menu", () -> {
             tap();
             if (!pane.isOpen()) throw new AssertionError("Menu closed");
@@ -817,6 +876,7 @@ final class ReaderProbe {
 
     private void checkPages(SharedPreferences prefs, int start) {
         prefs.edit().putBoolean("pages",true).putBoolean("volume",true).putBoolean("pageAnimation",true)
+                .putInt("readerProgress",ReaderStyle.PAGES)
                 .putBoolean("pageHint",true).putInt("font",40).apply();
         selectFirst("reopen paginated");
         await("first page", () -> {
@@ -825,6 +885,8 @@ final class ReaderProbe {
             return pane.text.length() > 0 && pane.text.getHeight() > 0 && pane.scroll.getScrollY() == 0;
         });
         test.waitForIdleSync();
+        checkIndicators(prefs,start,"large");
+        prefs.edit().remove("readerClock").remove("readerBattery").remove("readerProgress").apply();
         await("page gestures", () -> {
             if (prefs.getInt(POSITION,-1) != start || !fixture.text.startsWith(unwrapped(pane),start))
                 throw new AssertionError("Page did not start at anchor");

@@ -387,7 +387,7 @@ public final class MainActivity extends Activity {
         items.add(new ShelfView.Entry(LoginSymbol.LOGOUT, "Выйти из аккаунта", prefs.getString("username",""), "", ready(this::confirmLogout)));
         ShelfView menu = new ShelfView(this, "Главное меню", api.base, null, null, "", 0, null, items, "");
         menu.homeTools(ready(this::statistics),ready(this::chooseTheme));
-        menu.footer("BookOrbit Legacy 0.0.28" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
+        menu.footer("BookOrbit Legacy 0.0.29" + (sessions == null ? "" : "\nСтатистика чтения · " + sessions.status()));
         showShelf("home", menu);
         ReadingShelf.attach(menu,api,prefs,scope,(bookId,fileId,label) -> {
             if (busy || root!=menu || !"home".equals(screen)) return;
@@ -1293,7 +1293,9 @@ public final class MainActivity extends Activity {
 
     private void updateIndicator() {
         if (pane == null) return;
-        pane.update(book, offset, mode(), pages==null ? offset>0 : pages.start()>0, returnOffset >= 0);
+        int visual=visualStart>=0 && book.pictures.source(visualStart)==offset ? visualStart : book.pictures.visual(offset);
+        if (pages!=null && pages.end()==book.pictures.length(book.text)) visual=pages.end();
+        pane.update(book, offset, visual, mode(), pages==null ? offset>0 : pages.start()>0, returnOffset >= 0);
         if (pages != null) pane.lastPage(pages.end() == book.pictures.length(book.text));
     }
 

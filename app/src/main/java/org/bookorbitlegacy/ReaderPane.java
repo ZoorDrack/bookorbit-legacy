@@ -39,7 +39,9 @@ final class ReaderPane extends FrameLayout {
     private final Actions actions;
     private final SeekBar position;
     private Fb2 opened;
-    private int anchor;
+    private int anchor,visualAnchor,previewAt;
+    private String readingMode;
+    private PageCounter counter;
     private boolean tracking, cancelled;
     private boolean open, paged, mirror;
     private final ReaderStyle style;
@@ -72,16 +74,16 @@ final class ReaderPane extends FrameLayout {
         turn = new PageTurn(context,style);
         turn.addView(scroll,new LayoutParams(-1,-1));
         paper.addView(turn, new LinearLayout.LayoutParams(-1, 0, 1));
-        LinearLayout footer = row();
-        footer.setPadding(dp(style.margin), 0, dp(style.margin), dp(6));
-        int muted = night ? 0xffbdb8ae : 0xff635e54;
-        chapter = line(12, muted);
-        percent = line(12, muted);
-        percent.setPadding(dp(8),0,0,0);
-        footer.addView(chapter, fill());
-        footer.addView(percent);
-        footer.setVisibility(style.status ? VISIBLE : GONE);
-        paper.addView(footer, new LinearLayout.LayoutParams(-1, -2));
+        ReaderFooter footer=new ReaderFooter(context,style);
+        chapter=footer.chapter;
+        percent=footer.progress;
+        paper.addView(footer.row, new LinearLayout.LayoutParams(-1, -2));
+        if (style.progressMode!=ReaderStyle.PERCENT)
+            scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+                if (r-l==or-ol && b-t==ob-ot) return;
+                stopCounting();
+                if (opened!=null) refreshProgress();
+            });
 
         markers = new NoteMarkers(text,scroll,actions::readNote);
         addView(markers,new LayoutParams(-1,-1));
@@ -111,7 +113,8 @@ final class ReaderPane extends FrameLayout {
         LinearLayout meta = row();
         meta.setPadding(dp(16), dp(10), dp(16), dp(8));
         caption = line(14, CREAM);
-        status = line(14, GOLD);
+        status = ReaderFooter.progressLabel(context,14,GOLD);
+        status.setPadding(dp(8),0,0,0);
         meta.addView(caption, fill());
         meta.addView(status);
         bottom.addView(meta);
@@ -327,14 +330,16 @@ final class ReaderPane extends FrameLayout {
     }
 
     void update(Fb2 book, int at, String mode, boolean hasPrevious, boolean canUndo) {
+        update(book,at,book.pictures.visual(at),mode,hasPrevious,canUndo);
+    }
+
+    void update(Fb2 book,int at,int visual,String mode,boolean hasPrevious,boolean canUndo) {
+        if (opened!=book) stopCounting();
         opened = book;
         anchor = at;
+        visualAnchor=visual;
+        readingMode=mode;
         chapter.setText(heading(at));
-        String progressText=percentage(at);
-        String time=style.showFooterTime ? book.time.book(at) : "";
-        percent.setText(style.showFooterTime ? progressText + " · " + time : progressText);
-        percent.setContentDescription(progressText + ", " + mode
-                + (style.showFooterTime ? ", до конца книги " + time : ""));
         if (!tracking) {
             position.setMax(book.text.length());
             position.setProgress(at);
@@ -354,9 +359,45 @@ final class ReaderPane extends FrameLayout {
         return String.format(Locale.US, "%.2f%%", 100.0 * at / opened.text.length());
     }
 
+    private void stopCounting() {
+        if (counter!=null) counter.close();
+        counter=null;
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        stopCounting();
+        super.onDetachedFromWindow();
+    }
+
+    private String progressText(int at,int visual) {
+        if (style.progressMode==ReaderStyle.PERCENT) return percentage(at);
+        if (counter==null && isAttachedToWindow() && scroll.getWidth()>0 && scroll.getHeight()>0) {
+            PageIndex.Measure measure=PageFlow.counter(opened,text,scroll.getWidth(),scroll.getHeight(),
+                    dp(style.indent),style.hyphenate);
+            counter=new PageCounter(opened.pictures.length(opened.text),measure,this::refreshProgress);
+        }
+        String number=counter==null ? "…" : counter.label(visual);
+        if (style.progressMode==ReaderStyle.PAGES && !number.isEmpty()) return number;
+        return style.progressLabel(percentage(at),number);
+    }
+
+    private void refreshProgress() {
+        if (tracking) {
+            status.setText(progressText(previewAt,opened.pictures.visual(previewAt)));
+            return;
+        }
+        String progressText=progressText(anchor,visualAnchor);
+        status.setText(progressText);
+        String time=style.showFooterTime ? opened.time.book(anchor) : "";
+        percent.setText(style.showFooterTime ? progressText + " · " + time : progressText);
+        percent.setContentDescription(progressText + ", " + readingMode
+                + (style.showFooterTime ? ", до конца книги " + time : ""));
+    }
+
     private void preview(int at) {
+        previewAt=at;
         caption.setText(heading(at));
-        status.setText("  " + percentage(at));
+        refreshProgress();
         if (style.showMenuTime) {
             String estimate=opened.time.chapter(opened.chapters,at);
             chapterTime.setText(estimate.isEmpty() ? "" : "Глава " + estimate);

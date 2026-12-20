@@ -18,6 +18,7 @@ final class ReaderSettings {
     final LinearLayout root;
     private final Context context;
     private final TextView preview;
+    private final FrameLayout footerPreview;
     private final LinearLayout controls;
     private final ScrollView scroller, sample;
     private final int accent, selected, normal, ink, rail;
@@ -54,6 +55,8 @@ final class ReaderSettings {
             if (r-l!=or-ol) updateSample();
         });
         root.addView(sample, new LinearLayout.LayoutParams(-1, 0, 1));
+        footerPreview=new FrameLayout(context);
+        root.addView(footerPreview,new LinearLayout.LayoutParams(-1,-2));
         controls = column();
         controls.setPadding(dp(16),dp(4),dp(16),dp(12));
         scroller = new ScrollView(context);
@@ -195,7 +198,6 @@ final class ReaderSettings {
             LinearLayout themes = row();
             choices(themes,new String[]{"Бумага","День","Ночь"},draft.theme,v -> draft.theme = v);
             controls.addView(themes);
-            option("Строка прогресса",draft.status,v -> draft.status = v==1);
             option("Яркость жестом вдоль левого края",draft.edge,v -> draft.edge = v==1);
             option("Системная яркость",draft.brightness < 0,v -> {
                 draft.brightness = v==1 ? -1 : ReaderStyle.systemLight(context);
@@ -204,8 +206,15 @@ final class ReaderSettings {
             if (draft.brightness >= 0)
                 slider("Яркость книги"," %",5,100,1,draft.brightness,v -> draft.brightness = v);
             option("Не выключать экран при чтении",draft.keepAwake,v -> draft.keepAwake = v==1);
-            option("Время в строке прогресса",draft.showFooterTime,v -> draft.showFooterTime = v==1);
-            option("Время в меню чтения",draft.showMenuTime,v -> draft.showMenuTime = v==1);
+            label("Прогресс чтения");
+            LinearLayout progress = row();
+            choices(progress,new String[]{"Проценты","Страницы","Оба"},draft.progressMode,v -> draft.progressMode=v);
+            controls.addView(progress);
+            option("Строка прогресса",draft.status,v -> { draft.status=v==1; updateFooter(); });
+            option("Текущее время",draft.showClock,v -> { draft.showClock=v==1; updateFooter(); });
+            option("Заряд батареи",draft.showBattery,v -> { draft.showBattery=v==1; updateFooter(); });
+            option("До конца книги в строке прогресса",draft.showFooterTime,v -> { draft.showFooterTime=v==1; updateFooter(); });
+            option("Оставшееся время в меню чтения",draft.showMenuTime,v -> draft.showMenuTime=v==1);
         } else {
             label("Режим чтения");
             LinearLayout modes = row();
@@ -227,7 +236,19 @@ final class ReaderSettings {
         draft.applyText(preview);
         sample.setBackgroundColor(draft.paper());
         updateSample();
+        updateFooter();
         ReaderStyle.light(dialog.getWindow(),draft.brightness);
+    }
+
+    private void updateFooter() {
+        footerPreview.removeAllViews();
+        if (tab!=1 || !draft.status) return;
+        ReaderFooter footer=new ReaderFooter(context,draft);
+        footer.row.setBackgroundColor(draft.paper());
+        footer.chapter.setText("Первая глава");
+        String example=draft.progressLabel("12.00%","12 из 100");
+        footer.progress.setText(draft.showFooterTime ? example+" · 24 мин" : example);
+        footerPreview.addView(footer.row,new FrameLayout.LayoutParams(-1,-2));
     }
 
     private void updateSample() {

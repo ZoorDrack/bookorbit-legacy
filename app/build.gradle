@@ -6,8 +6,8 @@ android {
         applicationId 'org.bookorbitlegacy'
         minSdk 19
         targetSdk 34
-        versionCode 28
-        versionName '0.0.28'
+        versionCode 29
+        versionName '0.0.29'
         testInstrumentationRunner 'org.bookorbitlegacy.KitKatProbe'
     }
     def debugStore = System.getenv('LEGACY_DEBUG_STORE')

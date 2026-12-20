@@ -14,6 +14,7 @@ import android.widget.TextView;
 /** Display preferences never modify the book text or its UTF-16 offsets. */
 final class ReaderStyle {
     static final int PAPER = 0, DAY = 1, NIGHT = 2;
+    static final int PERCENT = 0, PAGES = 1, BOTH = 2;
     static final int DEFAULT_INDENT = 24;
     int theme = PAPER, font = 22, spacing = 125, margin = 18, vertical = 12, indent = DEFAULT_INDENT;
     boolean hyphenate = true, justify = true, keepAwake = true, animate = true;
@@ -21,6 +22,13 @@ final class ReaderStyle {
     boolean sans, edge, status = true, paged = true, mirror, volume;
 
     boolean showFooterTime = true, showMenuTime = true;
+    boolean showClock, showBattery;
+    int progressMode = PERCENT;
+
+    String progressLabel(String percent,String pages) {
+        if (progressMode==PERCENT || pages.isEmpty()) return percent;
+        return progressMode==PAGES ? pages : percent+" · "+pages;
+    }
 
     static ReaderStyle read(SharedPreferences prefs) {
         ReaderStyle s = new ReaderStyle();
@@ -38,6 +46,10 @@ final class ReaderStyle {
         s.sans = prefs.getBoolean("sans", false);
         s.edge = prefs.getBoolean("edge", false);
         s.status = prefs.getBoolean("readerStatus", true);
+        s.showClock = prefs.getBoolean("readerClock", false);
+        s.showBattery = prefs.getBoolean("readerBattery", false);
+        int mode = prefs.getInt("readerProgress", PERCENT);
+        s.progressMode = mode==PAGES || mode==BOTH ? mode : PERCENT;
         // The single preference in 0.0.20 controlled both places.
         s.showMenuTime = prefs.getBoolean("remainingTime", true);
         s.showFooterTime = prefs.getBoolean("footerTime", s.showMenuTime);
@@ -55,6 +67,8 @@ final class ReaderStyle {
                 .putInt("brightness", brightness).putBoolean("sans", sans).putBoolean("edge", edge)
                 .putBoolean("remainingTime", showMenuTime).putBoolean("footerTime", showFooterTime)
                 .putBoolean("readerStatus", status).putBoolean("pages", paged)
+                .putBoolean("readerClock", showClock).putBoolean("readerBattery", showBattery)
+                .putInt("readerProgress", progressMode)
                 .putBoolean("keepAwake", keepAwake).putBoolean("pageAnimation", animate)
                 .putBoolean("mirror", mirror).putBoolean("volume", volume).apply();
     }
